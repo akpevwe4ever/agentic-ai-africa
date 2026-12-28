@@ -42,7 +42,7 @@ jobs:
           telegram_channel_username: ${{ vars.TELEGRAM_CHANNEL_USERNAME }}
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           openai_model: ${{ vars.OPENAI_MODEL }}
-          max_items_per_run: "10"
+          max_items_per_run: "5"
 
         run: python script.py --once
 
