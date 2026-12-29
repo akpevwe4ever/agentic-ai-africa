@@ -642,23 +642,20 @@ def fetch_new_items(processed):
 # ==============================================================================
 
 CATEGORY_LABELS = {
-
-    "agentic_ai": "🤖 Agentic AI News",
-
-    "enterprise_ai": "🏢 Enterprise AI",
-
+    "agentic_ai": "🤖 Agentic AI & Engineering",
+    "enterprise_ai": "🏢 Enterprise AI & Automation",
     "ai_industry": "🌐 AI Industry & Research",
-
-    "africa_ai": "🌍 Africa AI & Tech",
-
+    "ai_trends": "🔥 Emerging AI Trends",
+    "africa_ai": "🌍 Africa & Nigeria AI Ecosystem",
+    "ai_startups": "🚀 AI Startups & Innovation",
     "ai_business": "📈 AI Business, Funding & Investment",
-
-    "job": "💼 AI Job",
-
-    "opportunity": "🎓 AI Grant, Fellowship or Opportunity",
-
+    "ai_governance": "🛡️ AI Governance, Security & Regulation",
+    "public_sector_ai": "🏛️ Government & Public Sector AI",
+    "business_opportunity": "🤝 AI Contracts & Partnerships",
+    "job": "💼 AI Job & Career Opportunity",
+    "training": "🎓 AI Training, Courses & Certifications",
+    "opportunity": "🏆 AI Grants, Fellowships & Scholarships",
     "creator_tools": "🎬 AI Creator Tools",
-
 }
 
 
