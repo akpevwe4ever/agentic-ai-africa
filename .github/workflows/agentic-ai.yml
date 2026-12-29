@@ -43,7 +43,7 @@ jobs:
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           openai_model: ${{ vars.OPENAI_MODEL }}
           max_items_per_run: "5"
-        run: python script.py --once
+        run: python script.py --test
 
       - name: Persist processed IDs
         if: always()
