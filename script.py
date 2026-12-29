@@ -19,36 +19,60 @@ from itertools import zip_longest
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
-from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
+from urllib.request import (
+    HTTPSHandler,
+    HTTPRedirectHandler,
+    Request,
+    build_opener,
+)
 
 import certifi
 import feedparser
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
-logging.basicConfig(level=logging.INFO,
-                    format="%(asctime)s [%(levelname)s] %(message)s")
+
+# =============================================================================
+# 1. CONFIGURATION
+# =============================================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 BASE_DIR = Path(__file__).resolve().parent
+
 load_dotenv(BASE_DIR / ".env")
+
 PROMPT_FILE = BASE_DIR / "prompts" / "ai_tracker.txt"
 HISTORY_FILE = BASE_DIR / "processed_links.txt"
+
 OPENAI_MODEL = os.getenv("openai_model") or "gpt-4o-mini"
+
 CHECK_INTERVAL = 30 * 60
 MAX_ITEMS_PER_RUN = int(os.getenv("max_items_per_run") or "5")
+
 ITEMS_PER_FEED = 8
 REQUEST_TIMEOUT = 20
 MAX_FEED_BYTES = 2 * 1024 * 1024
+
 SSL_CONTEXT = ssl.create_default_context()
 SSL_CONTEXT.load_verify_locations(cafile=certifi.where())
 
 if not 1 <= MAX_ITEMS_PER_RUN <= 20:
-    raise ValueError("max_items_per_run must be between 1 and 20.")
+    raise ValueError(
+        "max_items_per_run must be between 1 and 20."
+    )
 
 
-# 1. Categories and schema
+# =============================================================================
+# 2. CONTENT CATEGORIES AND STRUCTURED OUTPUT SCHEMA
+# =============================================================================
+
 CATEGORY_LABELS = {
     "agentic_ai": "🤖 Agentic AI & Engineering",
     "enterprise_ai": "🏢 Enterprise AI & Automation",
@@ -66,507 +90,1529 @@ CATEGORY_LABELS = {
     "creator_tools": "🎬 AI Creator Tools",
 }
 
-ACTION_CATEGORIES = {"job", "training", "opportunity", "business_opportunity"}
-REVIEW_CATEGORIES = ACTION_CATEGORIES | {
-    "ai_business", "ai_governance", "public_sector_ai"
+ACTION_CATEGORIES = {
+    "job",
+    "training",
+    "opportunity",
+    "business_opportunity",
 }
-UNKNOWN_LOCATION = "Africa/Nigeria eligibility not confirmed; check the original listing."
+
+REVIEW_CATEGORIES = ACTION_CATEGORIES | {
+    "ai_business",
+    "ai_governance",
+    "public_sector_ai",
+}
+
+UNKNOWN_LOCATION = (
+    "Africa/Nigeria eligibility not confirmed; "
+    "check the original listing."
+)
 
 ANALYSIS_SCHEMA = {
     "type": "object",
     "properties": {
-        "category": {"type": "string", "enum": [*CATEGORY_LABELS, "reject"]},
-        "bullets": {"type": "array", "items": {"type": "string"}},
-        "job_location": {"type": ["string", "null"]},
-        "next_step": {"type": ["string", "null"]},
+        "category": {
+            "type": "string",
+            "enum": [*CATEGORY_LABELS, "reject"],
+        },
+        "bullets": {
+            "type": "array",
+            "items": {
+                "type": "string",
+            },
+        },
+        "job_location": {
+            "type": ["string", "null"],
+        },
+        "next_step": {
+            "type": ["string", "null"],
+        },
     },
-    "required": ["category", "bullets", "job_location", "next_step"],
+    "required": [
+        "category",
+        "bullets",
+        "job_location",
+        "next_step",
+    ],
     "additionalProperties": False,
 }
 
 
-# 2. RSS feeds, grouped so one subject cannot dominate every run.
+# =============================================================================
+# 3. RSS FEEDS
+# =============================================================================
+
 def google_news(query, country="US"):
     return "https://news.google.com/rss/search?" + urlencode({
-        "q": query, "hl": f"en-{country}", "gl": country,
+        "q": query,
+        "hl": f"en-{country}",
+        "gl": country,
         "ceid": f"{country}:en",
     })
 
 
-# Each tuple: group name, maximum item age in days, feed URLs.
+# Each group contains:
+# Topic name, maximum item age in days, and RSS feed URLs.
+
 FEED_GROUPS = [
+
+    # Nigeria and African AI ecosystem
     ("Africa & Nigeria", 14, [
-        google_news('("AI" OR "artificial intelligence") ("Nigeria" OR "Africa") when:7d', "NG"),
+        google_news(
+            '("AI" OR "artificial intelligence") '
+            '("Nigeria" OR "Africa") when:7d',
+            "NG",
+        ),
         "https://techcabal.com/feed/",
         "https://disruptafrica.com/feed/",
     ]),
+
+    # Agentic AI and enterprise implementations
     ("Agentic & enterprise AI", 14, [
-        google_news('("agentic AI" OR "AI agents" OR "LLM engineering") when:7d'),
-        google_news('("enterprise AI" OR "AI agents") (deployment OR automation OR adoption) when:7d'),
+        google_news(
+            '("agentic AI" OR "AI agents" OR "LLM engineering") '
+            'when:7d'
+        ),
+        google_news(
+            '("enterprise AI" OR "AI agents") '
+            '(deployment OR automation OR adoption) when:7d'
+        ),
     ]),
+
+    # Global AI industry, research and emerging trends
     ("Industry & trends", 14, [
         "https://techcrunch.com/category/artificial-intelligence/feed/",
         "https://huggingface.co/blog/feed.xml",
-        google_news('("AI models" OR "AI research" OR "multimodal AI" OR "AI trends") when:7d'),
+        google_news(
+            '("AI models" OR "AI research" OR "multimodal AI" '
+            'OR "AI trends") when:7d'
+        ),
     ]),
+
+    # AI startups, funding and investments
     ("Startups & funding", 14, [
-        google_news('("AI startup" OR "artificial intelligence") (funding OR startups OR investment OR acquisition) (Nigeria OR Africa) when:14d', "NG"),
-        google_news('("AI startup" OR "enterprise AI") (funding OR revenue OR acquisition OR expansion) when:7d'),
+        google_news(
+            '("AI startup" OR "artificial intelligence") '
+            '(funding OR startups OR investment OR acquisition) '
+            '(Nigeria OR Africa) when:14d',
+            "NG",
+        ),
+        google_news(
+            '("AI startup" OR "enterprise AI") '
+            '(funding OR revenue OR acquisition OR expansion) '
+            'when:7d'
+        ),
     ]),
+
+    # Free courses, certifications, grants and opportunities
     ("Training & grants", 30, [
-        google_news('("AI course" OR "AI bootcamp" OR "AI certification" OR "AI training") (free OR scholarship OR certificate OR voucher) when:30d'),
-        google_news('("AI" OR "machine learning") (fellowship OR grant OR accelerator OR hackathon OR training) (Nigeria OR Africa) when:30d', "NG"),
-        google_news('("AI" OR "Claude" OR "agentic AI") (course OR training OR certificate) (site:academy.openai.com OR site:academy.claude.com OR site:academy.langchain.com OR site:deeplearning.ai OR site:nitda.gov.ng) when:30d'),
+        google_news(
+            '("AI course" OR "AI bootcamp" OR "AI certification" '
+            'OR "AI training") '
+            '(free OR scholarship OR certificate OR voucher) '
+            'when:30d'
+        ),
+        google_news(
+            '("AI" OR "machine learning") '
+            '(fellowship OR grant OR accelerator OR hackathon '
+            'OR training) '
+            '(Nigeria OR Africa) when:30d',
+            "NG",
+        ),
+        google_news(
+            '("AI" OR "Claude" OR "agentic AI") '
+            '(course OR training OR certificate) '
+            '(site:academy.openai.com '
+            'OR site:academy.claude.com '
+            'OR site:academy.langchain.com '
+            'OR site:deeplearning.ai '
+            'OR site:nitda.gov.ng) when:30d'
+        ),
     ]),
+
+    # AI jobs and remote careers
     ("AI jobs", 14, [
         "https://weworkremotely.com/remote-jobs.rss",
-        google_news('("AI engineer" OR "machine learning" OR "AI agent developer") (remote OR jobs OR hiring) when:7d'),
-        google_news('("AI" OR "machine learning" OR "data science") (job OR hiring OR internship) (Nigeria OR Africa) when:14d', "NG"),
+        google_news(
+            '("AI engineer" OR "machine learning" '
+            'OR "AI agent developer") '
+            '(remote OR jobs OR hiring) when:7d'
+        ),
+        google_news(
+            '("AI" OR "machine learning" OR "data science") '
+            '(job OR hiring OR internship) '
+            '(Nigeria OR Africa) when:14d',
+            "NG",
+        ),
     ]),
+
+    # Government, AI governance, regulation and contracts
     ("Government, governance & contracts", 30, [
-        google_news('("AI" OR "artificial intelligence") (regulation OR governance OR strategy OR security) when:14d'),
-        google_news('("AI" OR "artificial intelligence") (government OR procurement OR tender OR "request for proposal") (Nigeria OR Africa) when:30d', "NG"),
-        google_news('("AI" OR "artificial intelligence") (site:nitda.gov.ng OR site:au.int OR site:bpp.gov.ng OR site:ndpc.gov.ng) when:30d', "NG"),
+        google_news(
+            '("AI" OR "artificial intelligence") '
+            '(regulation OR governance OR strategy OR security) '
+            'when:14d'
+        ),
+        google_news(
+            '("AI" OR "artificial intelligence") '
+            '(government OR procurement OR tender '
+            'OR "request for proposal") '
+            '(Nigeria OR Africa) when:30d',
+            "NG",
+        ),
+        google_news(
+            '("AI" OR "artificial intelligence") '
+            '(site:nitda.gov.ng OR site:au.int '
+            'OR site:bpp.gov.ng OR site:ndpc.gov.ng) '
+            'when:30d',
+            "NG",
+        ),
     ]),
+
+    # AI content creation tools
     ("Creator tools", 14, [
-        google_news('("AI video" OR "AI image generation" OR "AI voice" OR "AI content creation") when:7d'),
+        google_news(
+            '("AI video" OR "AI image generation" '
+            'OR "AI voice" OR "AI content creation") when:7d'
+        ),
     ]),
 ]
 
-# Core AI terms. Broad words such as 'job', 'training' and 'investment'
-# alone do not qualify an article.
+
+# =============================================================================
+# 4. KEYWORD FILTERING
+# =============================================================================
+
 RELEVANT_KW = [
-    "ai", "artificial intelligence", "agentic", "ai agent", "ai agents",
-    "llm", "llms", "large language model", "large language models",
-    "machine learning", "deep learning", "data science", "rag", "mcp", "mlops",
-    "langchain", "langgraph", "crewai", "openai", "claude", "anthropic",
-    "gemini", "hugging face", "qwen", "copilot", "multimodal",
-    "text-to-video", "midjourney", "elevenlabs", "agent orchestration",
-    "generative ai", "ai engineering", "chatgpt", "ai-powered",
-    "ai automation", "ai startup", "ai governance", "ai training",
+    "ai",
+    "artificial intelligence",
+    "agentic",
+    "ai agent",
+    "ai agents",
+    "llm",
+    "llms",
+    "large language model",
+    "large language models",
+    "machine learning",
+    "deep learning",
+    "data science",
+    "rag",
+    "mcp",
+    "mlops",
+    "langchain",
+    "langgraph",
+    "crewai",
+    "openai",
+    "claude",
+    "anthropic",
+    "gemini",
+    "hugging face",
+    "qwen",
+    "copilot",
+    "multimodal",
+    "text-to-video",
+    "midjourney",
+    "elevenlabs",
+    "agent orchestration",
+    "generative ai",
+    "ai engineering",
+    "chatgpt",
+    "ai-powered",
+    "ai automation",
+    "ai startup",
+    "ai governance",
+    "ai training",
 ]
-SKIP_KW = ["crypto", "casino", "betting", "web3", "gambling", "forex", "sponsored"]
+
+SKIP_KW = [
+    "crypto",
+    "casino",
+    "betting",
+    "web3",
+    "gambling",
+    "forex",
+    "sponsored",
+]
 
 
-# 3. Secure links, text cleanup and persistent duplicate tracking.
+# =============================================================================
+# 5. TEXT CLEANING AND LINK VALIDATION
+# =============================================================================
+
 def clean_text(value):
     value = unescape(str(value or ""))
     value = re.sub(r"<[^>]+>", " ", value)
+
     return " ".join(value.split())
 
 
 def valid_link(link):
-    if not isinstance(link, str) or len(link) > 2048 or any(
-        c.isspace() or ord(c) < 32 or ord(c) == 127 for c in link
+    if not isinstance(link, str):
+        return False
+
+    if len(link) > 2048:
+        return False
+
+    if any(
+        c.isspace() or ord(c) < 32 or ord(c) == 127
+        for c in link
     ):
         return False
+
     try:
         parsed = urlsplit(link)
-        return (parsed.scheme == "https" and bool(parsed.hostname)
-                and parsed.username is None and parsed.password is None
-                and parsed.port in (None, 443))
+
+        return (
+            parsed.scheme == "https"
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
+
     except ValueError:
         return False
 
 
+def matches_keyword(text, words):
+    return any(
+        re.search(
+            r"(?<!\w)" + re.escape(word) + r"(?!\w)",
+            text,
+            re.I,
+        )
+        for word in words
+    )
+
+
+# =============================================================================
+# 6. PERSISTENT DUPLICATE DETECTION
+# =============================================================================
+
 def link_key(value):
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        value.encode("utf-8")
+    ).hexdigest()
 
 
 def canonical_key(link):
-    p = urlsplit(link)
-    # Preserve the query, because it can identify a different article.
-    return link_key(urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path, p.query, "")))
+    parsed = urlsplit(link)
+
+    # Preserve query parameters because they may identify
+    # a different article. Remove the fragment.
+
+    return link_key(
+        urlunsplit((
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            parsed.path,
+            parsed.query,
+            "",
+        ))
+    )
 
 
 def title_key(title):
-    name = unicodedata.normalize("NFKC", title).casefold()
-    return link_key("title:" + " ".join(re.findall(r"\w+", name)))
+    name = unicodedata.normalize(
+        "NFKC",
+        title,
+    ).casefold()
+
+    normalized = " ".join(
+        re.findall(r"\w+", name)
+    )
+
+    return link_key("title:" + normalized)
 
 
 def load_processed_links(migrate=True):
     if not HISTORY_FILE.exists():
         return set()
-    lines = HISTORY_FILE.read_text(encoding="utf-8").splitlines()
-    keys = {line if re.fullmatch(r"[0-9a-f]{64}", line) else link_key(line)
-            for line in (s.strip() for s in lines) if line}
-    if migrate and any(s.strip() and not re.fullmatch(r"[0-9a-f]{64}", s.strip())
-                       for s in lines):
+
+    lines = HISTORY_FILE.read_text(
+        encoding="utf-8"
+    ).splitlines()
+
+    keys = {
+        line
+        if re.fullmatch(r"[0-9a-f]{64}", line)
+        else link_key(line)
+        for line in (s.strip() for s in lines)
+        if line
+    }
+
+    # Convert old raw URL history to SHA-256 identifiers.
+
+    if migrate and any(
+        s.strip()
+        and not re.fullmatch(r"[0-9a-f]{64}", s.strip())
+        for s in lines
+    ):
         tmp = HISTORY_FILE.with_suffix(".tmp")
-        tmp.write_text("".join(k + "\n" for k in sorted(keys)), encoding="utf-8")
+
+        tmp.write_text(
+            "".join(k + "\n" for k in sorted(keys)),
+            encoding="utf-8",
+        )
+
         tmp.replace(HISTORY_FILE)
-        logging.info("Converted previous raw link history to SHA-256 IDs.")
+
+        logging.info(
+            "Converted previous raw link history "
+            "to SHA-256 IDs."
+        )
+
     return keys
 
 
 def remember(item, processed, delivered=False):
-    keys = {link_key(item["link"]), canonical_key(item["link"])}
+    keys = {
+        link_key(item["link"]),
+        canonical_key(item["link"]),
+    }
+
     if delivered:
         keys.add(title_key(item["title"]))
+
     new = keys - processed
+
     if new:
-        with HISTORY_FILE.open("a", encoding="utf-8") as file:
-            file.write("".join(k + "\n" for k in sorted(new)))
+        with HISTORY_FILE.open(
+            "a",
+            encoding="utf-8",
+        ) as file:
+
+            file.write(
+                "".join(k + "\n" for k in sorted(new))
+            )
+
             file.flush()
             os.fsync(file.fileno())
+
         processed.update(new)
 
 
 def already_seen(item, processed):
-    return bool({link_key(item["link"]), canonical_key(item["link"]),
-                 title_key(item["title"])} & processed)
+    keys = {
+        link_key(item["link"]),
+        canonical_key(item["link"]),
+        title_key(item["title"]),
+    }
+
+    return bool(keys & processed)
 
 
-def matches_keyword(text, words):
-    return any(re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.I)
-               for word in words)
-
+# =============================================================================
+# 7. HTTPS SECURITY AND REDIRECT CONTROL
+# =============================================================================
 
 class SecureRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+
+    def redirect_request(
+        self,
+        req,
+        fp,
+        code,
+        msg,
+        headers,
+        newurl,
+    ):
         if not valid_link(newurl):
             raise ValueError("Unsafe RSS redirect")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        return super().redirect_request(
+            req,
+            fp,
+            code,
+            msg,
+            headers,
+            newurl,
+        )
 
 
 class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError("Unexpected Telegram redirect")
 
+    def redirect_request(
+        self,
+        req,
+        fp,
+        code,
+        msg,
+        headers,
+        newurl,
+    ):
+        raise ValueError(
+            "Unexpected Telegram redirect"
+        )
+
+
+# =============================================================================
+# 8. RSS FETCHING
+# =============================================================================
 
 def read_feed(url, max_age):
-    opener = build_opener(HTTPSHandler(context=SSL_CONTEXT), SecureRedirect())
-    req = Request(url, headers={"User-Agent": "AgenticAIAfricaRSS/2.0"})
+
+    opener = build_opener(
+        HTTPSHandler(context=SSL_CONTEXT),
+        SecureRedirect(),
+    )
+
+    req = Request(
+        url,
+        headers={
+            "User-Agent": "AgenticAIAfricaRSS/2.0"
+        },
+    )
+
     try:
-        with opener.open(req, timeout=REQUEST_TIMEOUT) as response:
-            raw = response.read(MAX_FEED_BYTES + 1)
+        with opener.open(
+            req,
+            timeout=REQUEST_TIMEOUT,
+        ) as response:
+
+            raw = response.read(
+                MAX_FEED_BYTES + 1
+            )
+
         if len(raw) > MAX_FEED_BYTES:
-            raise ValueError("RSS response exceeds size limit")
+            raise ValueError(
+                "RSS response exceeds size limit"
+            )
+
         feed = feedparser.parse(raw)
+
         if not feed.entries:
-            logging.warning("No RSS entries: %s", url)
+            logging.warning(
+                "No RSS entries: %s",
+                url,
+            )
             return False, []
+
         items = []
+
         for entry in feed.entries[:ITEMS_PER_FEED]:
-            title = clean_text(entry.get("title"))
-            summary = clean_text(entry.get("summary") or entry.get("description"))
-            link = str(entry.get("link", "")).strip()
+
+            title = clean_text(
+                entry.get("title")
+            )
+
+            summary = clean_text(
+                entry.get("summary")
+                or entry.get("description")
+            )
+
+            link = str(
+                entry.get("link", "")
+            ).strip()
+
             if not title or not valid_link(link):
                 continue
+
             text = f"{title} {summary}"
-            if matches_keyword(text, SKIP_KW) or not matches_keyword(text, RELEVANT_KW):
+
+            if matches_keyword(text, SKIP_KW):
                 continue
 
-            # Skip reliably dated stale material; unknown dates are not invented.
-            date = entry.get("published_parsed") or entry.get("updated_parsed")
+            if not matches_keyword(text, RELEVANT_KW):
+                continue
+
+            # Skip reliably dated stale content.
+            # Unknown publication dates are not invented.
+
+            date = (
+                entry.get("published_parsed")
+                or entry.get("updated_parsed")
+            )
+
             published = None
+
             if date:
                 stamp = timegm(date)
-                if time.time() - stamp > max_age * 86400 or stamp > time.time() + 86400:
-                    continue
-                published = time.strftime("%Y-%m-%d", date)
 
-            source = clean_text((entry.get("source") or {}).get("title")
-                                or feed.feed.get("title") or "RSS feed")
+                if (
+                    time.time() - stamp > max_age * 86400
+                    or stamp > time.time() + 86400
+                ):
+                    continue
+
+                published = time.strftime(
+                    "%Y-%m-%d",
+                    date,
+                )
+
+            source = clean_text(
+                (entry.get("source") or {}).get("title")
+                or feed.feed.get("title")
+                or "RSS feed"
+            )
+
             suffix = " - " + source
-            if title.casefold().endswith(suffix.casefold()):
+
+            if title.casefold().endswith(
+                suffix.casefold()
+            ):
                 title = title[:-len(suffix)].strip()
+
             if title:
-                items.append({"title": title[:300], "source": source[:160],
-                              "summary": summary[:1400], "link": link,
-                              "published": published})
-        logging.info("RSS loaded: %s (%d eligible entries)", url, len(items))
+                items.append({
+                    "title": title[:300],
+                    "source": source[:160],
+                    "summary": summary[:1400],
+                    "link": link,
+                    "published": published,
+                })
+
+        logging.info(
+            "RSS loaded: %s (%d eligible entries)",
+            url,
+            len(items),
+        )
+
         return True, items
+
     except HTTPError as exc:
-        logging.warning("RSS HTTP %s: %s", exc.code, url)
+        logging.warning(
+            "RSS HTTP %s: %s",
+            exc.code,
+            url,
+        )
+
         return False, []
+
     except URLError as exc:
-        logging.warning("RSS connection error: %s (%s)", url, exc.reason)
+        logging.warning(
+            "RSS connection error: %s (%s)",
+            url,
+            exc.reason,
+        )
+
         return False, []
+
     except Exception as exc:
-        logging.warning("RSS error: %s (%s)", url, type(exc).__name__)
+        logging.warning(
+            "RSS error: %s (%s)",
+            url,
+            type(exc).__name__,
+        )
+
         return False, []
 
 
 def interleave(batches):
-    return [x for row in zip_longest(*batches) for x in row if x is not None]
+    return [
+        item
+        for row in zip_longest(*batches)
+        for item in row
+        if item is not None
+    ]
 
 
 def fetch_new_items(processed):
-    # Rotate topic priority each half-hour and rotate sources within a group.
-    slot = int(time.time() // CHECK_INTERVAL)
-    offset = slot % len(FEED_GROUPS)
-    groups = FEED_GROUPS[offset:] + FEED_GROUPS[:offset]
-    group_batches = []
-    loaded = total = 0
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        all_futures = []
-        for name, max_age, urls in groups:
-            n = slot % len(urls)
-            urls = urls[n:] + urls[:n]
-            total += len(urls)
-            all_futures.append((name, [pool.submit(read_feed, url, max_age) for url in urls]))
-        for name, futures in all_futures:
-            batches = []
-            for future in futures:
-                ok, items = future.result()
-                loaded += int(ok)
-                batches.append([dict(item, topic=name) for item in items])
-            group_batches.append(interleave(batches))
 
-    # Exact-link and normalized-title checks skip previously delivered stories.
+    # Rotate topic priority every half-hour.
+    # This helps different content categories receive attention.
+
+    slot = int(
+        time.time() // CHECK_INTERVAL
+    )
+
+    offset = slot % len(FEED_GROUPS)
+
+    groups = (
+        FEED_GROUPS[offset:]
+        + FEED_GROUPS[:offset]
+    )
+
+    group_batches = []
+
+    loaded = 0
+    total = 0
+
+    with ThreadPoolExecutor(
+        max_workers=6
+    ) as pool:
+
+        all_futures = []
+
+        for name, max_age, urls in groups:
+
+            n = slot % len(urls)
+
+            urls = urls[n:] + urls[:n]
+
+            total += len(urls)
+
+            futures = [
+                pool.submit(
+                    read_feed,
+                    url,
+                    max_age,
+                )
+                for url in urls
+            ]
+
+            all_futures.append((
+                name,
+                futures,
+            ))
+
+        for name, futures in all_futures:
+
+            batches = []
+
+            for future in futures:
+
+                ok, items = future.result()
+
+                loaded += int(ok)
+
+                batches.append([
+                    dict(item, topic=name)
+                    for item in items
+                ])
+
+            group_batches.append(
+                interleave(batches)
+            )
+
     seen = set(processed)
     items = []
+
     for item in interleave(group_batches):
+
         if already_seen(item, seen):
             continue
+
         items.append(item)
-        seen.update({link_key(item["link"]), canonical_key(item["link"])})
-    logging.info("Loaded %d/%d feeds; %d new candidates.", loaded, total, len(items))
+
+        seen.update({
+            link_key(item["link"]),
+            canonical_key(item["link"]),
+        })
+
+    logging.info(
+        "Loaded %d/%d feeds; %d new candidates.",
+        loaded,
+        total,
+        len(items),
+    )
+
     if not loaded:
-        raise RuntimeError("No usable RSS feeds. Check internet and certificates.")
+        raise RuntimeError(
+            "No usable RSS feeds. "
+            "Check internet and certificates."
+        )
+
     return items
 
 
-# 4. OpenAI: strict response schema and local business-rule validation.
+# =============================================================================
+# 9. OPENAI RESPONSE VALIDATION
+# =============================================================================
+
 def validate_analysis(result):
-    if not isinstance(result, dict) or set(result) != set(ANALYSIS_SCHEMA["required"]):
-        raise ValueError("Invalid response fields.")
+
+    if (
+        not isinstance(result, dict)
+        or set(result) != set(ANALYSIS_SCHEMA["required"])
+    ):
+        raise ValueError(
+            "Invalid response fields."
+        )
+
     category = result["category"]
     bullets = result["bullets"]
     location = result["job_location"]
     step = result["next_step"]
-    if category not in [*CATEGORY_LABELS, "reject"] or not isinstance(bullets, list):
-        raise ValueError("Invalid category or bullets.")
-    if category == "reject":
-        if bullets or location is not None or step is not None:
-            raise ValueError("Rejected item contains unexpected text.")
-        return None
-    if not 2 <= len(bullets) <= 3 or any(
-        not isinstance(x, str) or not x.strip() or len(x) > 350 for x in bullets
+
+    if (
+        category not in [*CATEGORY_LABELS, "reject"]
+        or not isinstance(bullets, list)
     ):
-        raise ValueError("Expected two or three short, nonempty bullets.")
+        raise ValueError(
+            "Invalid category or bullets."
+        )
+
+    if category == "reject":
+
+        if (
+            bullets
+            or location is not None
+            or step is not None
+        ):
+            raise ValueError(
+                "Rejected item contains unexpected text."
+            )
+
+        return None
+
+    if not 2 <= len(bullets) <= 3:
+        raise ValueError(
+            "Expected two or three short, nonempty bullets."
+        )
+
+    if any(
+        not isinstance(x, str)
+        or not x.strip()
+        or len(x) > 350
+        for x in bullets
+    ):
+        raise ValueError(
+            "Expected two or three short, nonempty bullets."
+        )
+
     if category == "job":
-        if not isinstance(location, str) or not location.strip() or len(location) > 350:
-            raise ValueError("Job eligibility text missing or too long.")
+
+        if (
+            not isinstance(location, str)
+            or not location.strip()
+            or len(location) > 350
+        ):
+            raise ValueError(
+                "Job eligibility text missing or too long."
+            )
+
     elif location is not None:
-        raise ValueError("job_location must be null for non-jobs.")
-    if step is not None and (not isinstance(step, str) or not step.strip() or len(step) > 250):
-        raise ValueError("Invalid next_step.")
-    # Do not let model-generated text introduce clickable external links.
-    fields = bullets + [x for x in (location, step) if x is not None]
-    if any(re.search(r"https?://|www\.|t\.me/", x, re.I) for x in fields):
-        raise ValueError("Unexpected URL in model-generated text.")
+
+        raise ValueError(
+            "job_location must be null for non-jobs."
+        )
+
+    if step is not None:
+
+        if (
+            not isinstance(step, str)
+            or not step.strip()
+            or len(step) > 250
+        ):
+            raise ValueError(
+                "Invalid next_step."
+            )
+
+    # Prevent AI-generated links from being inserted
+    # into the editorial content.
+
+    fields = bullets + [
+        x for x in (location, step)
+        if x is not None
+    ]
+
+    if any(
+        re.search(
+            r"https?://|www\.|t\.me/",
+            x,
+            re.I,
+        )
+        for x in fields
+    ):
+        raise ValueError(
+            "Unexpected URL in model-generated text."
+        )
+
     return result
 
 
+# =============================================================================
+# 10. OPENAI INTELLIGENCE ANALYSIS
+# =============================================================================
+
 async def analyze_with_ai(item, client, prompt):
+
     try:
+
         response = await client.chat.completions.create(
+
             model=OPENAI_MODEL,
-            messages=[{"role": "system", "content": prompt},
-                      {"role": "user", "content": json.dumps(item, ensure_ascii=False)}],
-            response_format={"type": "json_schema", "json_schema": {
-                "name": "rss_analysis", "strict": True, "schema": ANALYSIS_SCHEMA}},
+
+            messages=[
+                {
+                    "role": "system",
+                    "content": prompt,
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        item,
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "rss_analysis",
+                    "strict": True,
+                    "schema": ANALYSIS_SCHEMA,
+                },
+            },
+
             max_completion_tokens=500,
         )
-        usage = getattr(response, "usage", None)
+
+        usage = getattr(
+            response,
+            "usage",
+            None,
+        )
+
         if usage:
-            logging.info("OpenAI tokens: input=%s output=%s total=%s",
-                         usage.prompt_tokens, usage.completion_tokens, usage.total_tokens)
+
+            logging.info(
+                "OpenAI tokens: input=%s output=%s total=%s",
+                usage.prompt_tokens,
+                usage.completion_tokens,
+                usage.total_tokens,
+            )
+
         choice = response.choices[0]
         message = choice.message
-        if choice.finish_reason != "stop" or getattr(message, "refusal", None) or not message.content:
-            raise ValueError("Incomplete or refused AI response.")
-        return validate_analysis(json.loads(message.content))
+
+        if (
+            choice.finish_reason != "stop"
+            or getattr(message, "refusal", None)
+            or not message.content
+        ):
+            raise ValueError(
+                "Incomplete or refused AI response."
+            )
+
+        result = json.loads(
+            message.content
+        )
+
+        return validate_analysis(result)
+
     except Exception as exc:
-        status = getattr(exc, "status_code", "unknown")
-        raise RuntimeError(f"OpenAI response failed validation or request: "
-                           f"{type(exc).__name__}, HTTP={status}. Cycle stopped.") from None
+
+        status = getattr(
+            exc,
+            "status_code",
+            "unknown",
+        )
+
+        raise RuntimeError(
+            f"OpenAI response failed validation or request: "
+            f"{type(exc).__name__}, HTTP={status}. "
+            "Cycle stopped."
+        ) from None
 
 
-# 5. Telegram formatting: only jobs get Africa & Remote Check.
+# =============================================================================
+# 11. TELEGRAM MESSAGE FORMATTING
+# =============================================================================
+
 def format_message(item, analysis, review=False):
+
     if not valid_link(item["link"]):
-        raise ValueError("Invalid article link")
+        raise ValueError(
+            "Invalid article link"
+        )
+
     category = analysis["category"]
-    lines = [f"<b>{escape(CATEGORY_LABELS[category])}</b>",
-             f"<b>{escape(item['title'][:300])}</b>",
-             f"<i>📡 Source: {escape(item['source'][:160])}</i>"]
+
+    lines = [
+        f"<b>{escape(CATEGORY_LABELS[category])}</b>",
+        f"<b>{escape(item['title'][:300])}</b>",
+        f"<i>📡 Source: {escape(item['source'][:160])}</i>",
+    ]
+
     if item.get("published"):
-        lines.append(f"<i>📅 RSS date: {escape(item['published'])}</i>")
+
+        lines.append(
+            f"<i>📅 RSS date: "
+            f"{escape(item['published'])}</i>"
+        )
+
     if review:
-        lines.append("<b>⚠️ Editorial review required before public sharing.</b>")
+
+        lines.append(
+            "<b>⚠️ Editorial review required "
+            "before public sharing.</b>"
+        )
+
     lines.append("")
-    lines.extend("• " + escape(x.strip()) for x in analysis["bullets"])
+
+    lines.extend(
+        "• " + escape(x.strip())
+        for x in analysis["bullets"]
+    )
+
+    # Africa and Remote Check is ONLY displayed for jobs.
+
     if category == "job":
-        lines.extend(["", "<b>Africa &amp; Remote Check:</b>",
-                      escape(analysis["job_location"])])
+
+        lines.extend([
+            "",
+            "<b>Africa &amp; Remote Check:</b>",
+            escape(analysis["job_location"]),
+        ])
+
     if analysis["next_step"]:
-        lines.extend(["", "<b>Next Step:</b>", escape(analysis["next_step"])])
-    label = "Read / Apply Here" if category in ACTION_CATEGORIES else "Read Full Story"
-    lines.extend(["", f'🔗 <a href="{escape(item["link"], quote=True)}">{label}</a>',
-                  "<i>AI-assisted RSS summary. Confirm details at the source.</i>",
-                  "⚡ <i>Agentic AI Africa</i>"])
+
+        lines.extend([
+            "",
+            "<b>Next Step:</b>",
+            escape(analysis["next_step"]),
+        ])
+
+    if category in ACTION_CATEGORIES:
+        label = "Read / Apply Here"
+    else:
+        label = "Read Full Story"
+
+    safe_link = escape(
+        item["link"],
+        quote=True,
+    )
+
+    lines.extend([
+        "",
+        f'🔗 <a href="{safe_link}">{label}</a>',
+        "<i>AI-assisted RSS summary. "
+        "Confirm details at the source.</i>",
+        "⚡ <i>Agentic AI Africa</i>",
+    ])
+
     return "\n".join(lines)
 
 
-def telegram_request(token, method, payload=None):
-    if not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", token):
-        raise ValueError("Invalid Telegram token format.")
-    request = Request(f"https://api.telegram.org/bot{token}/{method}",
-                      data=json.dumps(payload or {}).encode("utf-8"),
-                      headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        opener = build_opener(HTTPSHandler(context=SSL_CONTEXT), NoRedirect())
-        with opener.open(request, timeout=REQUEST_TIMEOUT) as response:
-            result = json.load(response)
-    except HTTPError as exc:
-        raise RuntimeError(f"Telegram HTTP {exc.code}; check bot permissions and channel.") from None
-    except URLError as exc:
-      reason = str(exc.reason).replace(token, "[REDACTED]")
-      raise RuntimeError(
-          f"Telegram connection failed: {reason}"
-      ) from None
+# =============================================================================
+# 12. TELEGRAM BOT API — CORRECTED ERROR HANDLING
+# =============================================================================
 
-  except Exception as exc:
-      raise RuntimeError(
-          f"Telegram connection failed: {type(exc).__name__}"
-      ) from None
+def telegram_request(token, method, payload=None):
+
+    if not re.fullmatch(
+        r"\d+:[A-Za-z0-9_-]+",
+        token,
+    ):
+        raise ValueError(
+            "Invalid Telegram token format."
+        )
+
+    request = Request(
+        f"https://api.telegram.org/bot{token}/{method}",
+        data=json.dumps(
+            payload or {}
+        ).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json"
+        },
+        method="POST",
+    )
+
+    try:
+
+        opener = build_opener(
+            HTTPSHandler(context=SSL_CONTEXT),
+            NoRedirect(),
+        )
+
+        with opener.open(
+            request,
+            timeout=REQUEST_TIMEOUT,
+        ) as response:
+
+            result = json.load(response)
+
+    except HTTPError as exc:
+
+        raise RuntimeError(
+            f"Telegram HTTP {exc.code}; "
+            "check bot permissions and channel."
+        ) from None
+
+    except URLError as exc:
+
+        reason = str(exc.reason).replace(
+            token,
+            "[REDACTED]",
+        )
+
+        raise RuntimeError(
+            f"Telegram connection failed: {reason}"
+        ) from None
+
+    except Exception as exc:
+
+        raise RuntimeError(
+            f"Telegram connection failed: "
+            f"{type(exc).__name__}"
+        ) from None
+
     if not result.get("ok"):
-        raise RuntimeError("Telegram rejected the request.")
+
+        raise RuntimeError(
+            "Telegram rejected the request."
+        )
+
     return result["result"]
 
 
-async def send_to_telegram(token, channel, message):
-    await asyncio.to_thread(telegram_request, token, "sendMessage", {
-        "chat_id": channel, "text": message, "parse_mode": "HTML",
-        "link_preview_options": {"is_disabled": True},
-    })
+async def send_to_telegram(
+    token,
+    channel,
+    message,
+):
+
+    await asyncio.to_thread(
+        telegram_request,
+        token,
+        "sendMessage",
+        {
+            "chat_id": channel,
+            "text": message,
+            "parse_mode": "HTML",
+            "link_preview_options": {
+                "is_disabled": True,
+            },
+        },
+    )
 
 
-# 6. Single cycle: mark successful deliveries or explicit AI rejections.
-async def process_feeds(token, channel, review_channel, client, prompt, processed, stop, dry_run):
-    items = await asyncio.to_thread(fetch_new_items, processed)
-    limit = min(3, MAX_ITEMS_PER_RUN) if dry_run else MAX_ITEMS_PER_RUN
-    attempts = published = reviewed = rejected = 0
-    logging.info("AI analysis limit: %d", limit)
+# =============================================================================
+# 13. SINGLE RSS PROCESSING CYCLE
+# =============================================================================
+
+async def process_feeds(
+    token,
+    channel,
+    review_channel,
+    client,
+    prompt,
+    processed,
+    stop,
+    dry_run,
+):
+
+    items = await asyncio.to_thread(
+        fetch_new_items,
+        processed,
+    )
+
+    limit = (
+        min(3, MAX_ITEMS_PER_RUN)
+        if dry_run
+        else MAX_ITEMS_PER_RUN
+    )
+
+    attempts = 0
+    published = 0
+    reviewed = 0
+    rejected = 0
+
+    logging.info(
+        "AI analysis limit: %d",
+        limit,
+    )
+
     for item in items:
-        if stop.is_set() or attempts >= limit:
+
+        if stop.is_set():
             break
+
+        if attempts >= limit:
+            break
+
         if already_seen(item, processed):
             continue
+
         attempts += 1
-        analysis = await analyze_with_ai(item, client, prompt)
+
+        analysis = await analyze_with_ai(
+            item,
+            client,
+            prompt,
+        )
+
         if analysis is None:
+
             rejected += 1
-            logging.info("Rejected: %s", item["title"])
+
+            logging.info(
+                "Rejected: %s",
+                item["title"],
+            )
+
             if not dry_run:
-                remember(item, processed)
+
+                remember(
+                    item,
+                    processed,
+                )
+
             continue
 
-        review = bool(review_channel and analysis["category"] in REVIEW_CATEGORIES)
-        message = format_message(item, analysis, review)
+        review = bool(
+            review_channel
+            and analysis["category"] in REVIEW_CATEGORIES
+        )
+
+        message = format_message(
+            item,
+            analysis,
+            review,
+        )
+
         if dry_run:
-            print("\n" + unescape(re.sub(r"<[^>]+>", "", message)))
-            print("Original link:", item["link"])
+
+            print(
+                "\n"
+                + unescape(
+                    re.sub(
+                        r"<[^>]+>",
+                        "",
+                        message,
+                    )
+                )
+            )
+
+            print(
+                "Original link:",
+                item["link"],
+            )
+
             continue
 
-        # Failed requests are not marked processed; the next run may retry.
-        await send_to_telegram(token, review_channel if review else channel, message)
-        remember(item, processed, delivered=True)
+        # Deliver to the optional private review channel
+        # or to the public Telegram channel.
+
+        destination = (
+            review_channel
+            if review
+            else channel
+        )
+
+        await send_to_telegram(
+            token,
+            destination,
+            message,
+        )
+
+        # Save history only after successful delivery.
+
+        remember(
+            item,
+            processed,
+            delivered=True,
+        )
+
         reviewed += int(review)
         published += int(not review)
-        logging.info("Delivered (%s): %s", "review" if review else "public", item["title"])
+
+        logging.info(
+            "Delivered (%s): %s",
+            "review" if review else "public",
+            item["title"],
+        )
+
         try:
-            await asyncio.wait_for(stop.wait(), timeout=2)
+
+            await asyncio.wait_for(
+                stop.wait(),
+                timeout=2,
+            )
+
         except asyncio.TimeoutError:
             pass
 
-    logging.info("Cycle completed: analyzed=%d public=%d review=%d rejected=%d preview=%s",
-                 attempts, published, reviewed, rejected, dry_run)
+    logging.info(
+        "Cycle completed: analyzed=%d public=%d "
+        "review=%d rejected=%d preview=%s",
+        attempts,
+        published,
+        reviewed,
+        rejected,
+        dry_run,
+    )
 
 
-# 7. Command-line controls and shutdown.
+# =============================================================================
+# 14. TELEGRAM CHANNEL VALIDATION
+# =============================================================================
+
 def channel_value(value):
+
     value = (value or "").strip()
+
     if not value:
         return None
-    if re.fullmatch(r"-?\d+", value):
-        return int(value)
-    if re.fullmatch(r"@[A-Za-z0-9_]{5,32}", value):
-        return value
-    raise ValueError("Use a Telegram @channel_username or numeric chat ID.")
 
+    if re.fullmatch(
+        r"-?\d+",
+        value,
+    ):
+        return int(value)
+
+    if re.fullmatch(
+        r"@[A-Za-z0-9_]{5,32}",
+        value,
+    ):
+        return value
+
+    raise ValueError(
+        "Use a Telegram @channel_username "
+        "or numeric chat ID."
+    )
+
+
+# =============================================================================
+# 15. MAIN APPLICATION
+# =============================================================================
 
 async def main():
-    parser = argparse.ArgumentParser(description="Agentic AI Africa Intelligence")
+
+    parser = argparse.ArgumentParser(
+        description="Agentic AI Africa Intelligence"
+    )
+
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--test", action="store_true", help="One public Telegram test; no AI")
-    mode.add_argument("--feeds-only", action="store_true", help="Check RSS without AI or posting")
-    mode.add_argument("--dry-run", action="store_true", help="Preview up to three paid AI analyses")
-    mode.add_argument("--once", action="store_true", help="Run one cycle then exit")
+
+    mode.add_argument(
+        "--test",
+        action="store_true",
+        help="One public Telegram test; no AI",
+    )
+
+    mode.add_argument(
+        "--feeds-only",
+        action="store_true",
+        help="Check RSS without AI or posting",
+    )
+
+    mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview up to three paid AI analyses",
+    )
+
+    mode.add_argument(
+        "--once",
+        action="store_true",
+        help="Run one cycle then exit",
+    )
+
     args = parser.parse_args()
 
+    # -------------------------------------------------------------------------
+    # Free RSS testing mode
+    # -------------------------------------------------------------------------
+
     if args.feeds_only:
-        items = await asyncio.to_thread(fetch_new_items, load_processed_links(migrate=False))
+
+        processed = load_processed_links(
+            migrate=False
+        )
+
+        items = await asyncio.to_thread(
+            fetch_new_items,
+            processed,
+        )
+
         for item in items[:10]:
-            print(f'{item["topic"]}: {item["title"]}')
+
+            print(
+                f'{item["topic"]}: {item["title"]}'
+            )
+
         return
 
-    token = os.getenv("telegram_bot_token", "").strip()
-    channel = channel_value(os.getenv("telegram_channel_username") or os.getenv("telegram_channel"))
-    review_channel = channel_value(os.getenv("telegram_review_channel"))
+    # -------------------------------------------------------------------------
+    # Load Telegram credentials
+    # -------------------------------------------------------------------------
+
+    token = os.getenv(
+        "telegram_bot_token",
+        "",
+    ).strip()
+
+    channel = channel_value(
+        os.getenv("telegram_channel_username")
+        or os.getenv("telegram_channel")
+    )
+
+    review_channel = channel_value(
+        os.getenv("telegram_review_channel")
+    )
+
     if channel and channel == review_channel:
-        raise ValueError("The review channel must be distinct from the public channel.")
+
+        raise ValueError(
+            "The review channel must be distinct "
+            "from the public channel."
+        )
+
+    # -------------------------------------------------------------------------
+    # Verify Telegram connectivity
+    # -------------------------------------------------------------------------
 
     if not args.dry_run:
+
         if not token or channel is None:
-            raise ValueError("Configure telegram_bot_token and telegram_channel_username.")
-        bot = await asyncio.to_thread(telegram_request, token, "getMe")
-        logging.info("Telegram bot authenticated: @%s", bot["username"])
+
+            raise ValueError(
+                "Configure telegram_bot_token "
+                "and telegram_channel_username."
+            )
+
+        bot = await asyncio.to_thread(
+            telegram_request,
+            token,
+            "getMe",
+        )
+
+        logging.info(
+            "Telegram bot authenticated: @%s",
+            bot["username"],
+        )
+
+    # -------------------------------------------------------------------------
+    # Telegram test without OpenAI charges
+    # -------------------------------------------------------------------------
+
     if args.test:
-        await asyncio.to_thread(telegram_request, token, "sendMessage", {
-            "chat_id": channel, "text": "✅ Agentic AI Africa Intelligence is connected.",
-        })
-        logging.info("Test message delivered.")
+
+        await asyncio.to_thread(
+            telegram_request,
+            token,
+            "sendMessage",
+            {
+                "chat_id": channel,
+                "text": (
+                    "✅ Agentic AI Africa Intelligence "
+                    "is connected."
+                ),
+            },
+        )
+
+        logging.info(
+            "Test message delivered."
+        )
+
         return
 
-    api_key = os.getenv("openai_api_key", "").strip()
+    # -------------------------------------------------------------------------
+    # Load OpenAI API key and editorial prompt
+    # -------------------------------------------------------------------------
+
+    api_key = os.getenv(
+        "openai_api_key",
+        "",
+    ).strip()
+
     if not api_key:
-        raise ValueError("Set openai_api_key in .env or GitHub Actions secrets.")
-    prompt = PROMPT_FILE.read_text(encoding="utf-8").strip()
+
+        raise ValueError(
+            "Set openai_api_key in .env "
+            "or GitHub Actions secrets."
+        )
+
+    prompt = PROMPT_FILE.read_text(
+        encoding="utf-8"
+    ).strip()
+
     if not prompt:
-        raise ValueError("Prompt file is empty.")
-    processed = set() if args.dry_run else load_processed_links()
+
+        raise ValueError(
+            "Prompt file is empty."
+        )
+
+    processed = (
+        set()
+        if args.dry_run
+        else load_processed_links()
+    )
+
     stop = asyncio.Event()
+
     loop = asyncio.get_running_loop()
 
+    # -------------------------------------------------------------------------
+    # Graceful shutdown
+    # -------------------------------------------------------------------------
+
     def shutdown(*_):
-        loop.call_soon_threadsafe(stop.set)
 
-    signal.signal(signal.SIGINT, shutdown)
-    signal.signal(signal.SIGTERM, shutdown)
+        loop.call_soon_threadsafe(
+            stop.set
+        )
 
-    async with AsyncOpenAI(api_key=api_key, timeout=40, max_retries=0) as client:
-        logging.info("OpenAI model=%s; max analyses=%d", OPENAI_MODEL, MAX_ITEMS_PER_RUN)
+    signal.signal(
+        signal.SIGINT,
+        shutdown,
+    )
+
+    signal.signal(
+        signal.SIGTERM,
+        shutdown,
+    )
+
+    # -------------------------------------------------------------------------
+    # Initialize OpenAI and start monitoring
+    # -------------------------------------------------------------------------
+
+    async with AsyncOpenAI(
+        api_key=api_key,
+        timeout=40,
+        max_retries=0,
+    ) as client:
+
+        logging.info(
+            "OpenAI model=%s; max analyses=%d",
+            OPENAI_MODEL,
+            MAX_ITEMS_PER_RUN,
+        )
+
         while not stop.is_set():
-            await process_feeds(token, channel, review_channel, client, prompt,
-                                processed, stop, args.dry_run)
+
+            await process_feeds(
+                token,
+                channel,
+                review_channel,
+                client,
+                prompt,
+                processed,
+                stop,
+                args.dry_run,
+            )
+
             if args.once or args.dry_run:
                 break
+
             try:
-                await asyncio.wait_for(stop.wait(), timeout=CHECK_INTERVAL)
+
+                await asyncio.wait_for(
+                    stop.wait(),
+                    timeout=CHECK_INTERVAL,
+                )
+
             except asyncio.TimeoutError:
                 pass
 
-    logging.info("Agentic AI Africa stopped.")
+    logging.info(
+        "Agentic AI Africa stopped."
+    )
+
+
+# =============================================================================
+# 16. APPLICATION ENTRY POINT
+# =============================================================================
 
 if __name__ == "__main__":
+
     try:
+
         asyncio.run(main())
+
     except KeyboardInterrupt:
         pass
+
     except Exception as exc:
-        logging.error("Bot stopped: %s", exc)
+
+        logging.error(
+            "Bot stopped: %s",
+            exc,
+        )
+
         raise SystemExit(1)
