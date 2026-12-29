@@ -423,8 +423,16 @@ def telegram_request(token, method, payload=None):
             result = json.load(response)
     except HTTPError as exc:
         raise RuntimeError(f"Telegram HTTP {exc.code}; check bot permissions and channel.") from None
-    except Exception as exc:
-        raise RuntimeError(f"Telegram connection failed: {type(exc).__name__}") from None
+    except URLError as exc:
+      reason = str(exc.reason).replace(token, "[REDACTED]")
+      raise RuntimeError(
+          f"Telegram connection failed: {reason}"
+      ) from None
+
+  except Exception as exc:
+      raise RuntimeError(
+          f"Telegram connection failed: {type(exc).__name__}"
+      ) from None
     if not result.get("ok"):
         raise RuntimeError("Telegram rejected the request.")
     return result["result"]
