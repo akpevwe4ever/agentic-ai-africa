@@ -1,771 +1,269 @@
 # Agentic AI Africa — AI Industry Intelligence & Opportunities
 
-An automated AI intelligence and opportunity monitoring platform
-that collects RSS updates, classifies and summarizes relevant
-content using OpenAI, and publishes curated updates to the
-official Agentic AI Africa Telegram channel.
+An AI-powered RSS intelligence and opportunity monitoring application for
+African builders, businesses, government institutions, developers and creators.
+It classifies and summarizes RSS items with OpenAI and publishes curated updates
+through the official Telegram Bot API.
 
-The platform focuses on global AI innovations, enterprise AI
-adoption, industry developments, business growth, investments,
-career opportunities and the African AI ecosystem, with
-particular emphasis on Nigeria.
+African-focused. Globally connected.
 
-## Content Coverage
+## Coverage
 
-- Global Agentic AI news and AI agents
-- Enterprise AI adoption and implementation
-- AI industry developments, research and model releases
-- AI frameworks, RAG, MCP and engineering tools
-- Autonomous workflows and intelligent automation
-- AI business growth, funding, acquisitions and investments
-- African and Nigerian AI ecosystem developments
-- Remote and Africa-focused AI jobs
-- Grants, fellowships and professional opportunities
-- AI content creation and creator tools
+- Agentic AI & engineering
+- Enterprise AI & automation
+- AI industry & research
+- Emerging AI trends
+- Africa & Nigeria AI ecosystem
+- AI startups & innovation
+- AI business, funding & investment
+- AI governance, security & regulation
+- Government & public sector AI
+- AI contracts & partnerships
+- AI jobs & careers
+- AI training, courses & certifications
+- AI grants, fellowships & scholarships
+- AI creator tools
 
-## Key Features
+The application distinguishes free course access from free certificates,
+paid exams and scholarship-funded training. It does not independently
+verify those details. Africa & Remote Check appears only in job posts.
 
-- Automated RSS monitoring
-- OpenAI-powered content classification and summarization
-- OpenAI Structured Outputs
-- Category-specific Telegram message formatting
-- Job-specific Africa and remote eligibility checks
-- Keyword-based content filtering
-- Secure HTTPS certificate verification using Certifi
-- Official Telegram Bot API integration
-- Persistent SHA-256 duplicate-link tracking
-- Configurable 30-minute monitoring interval
-- GitHub Actions cloud automation
-- Configurable AI processing limits
-- Cost-optimized AI processing
-- Local testing and content preview modes
+## Architecture
 
-## Technology Stack
+RSS feeds → freshness and AI keyword filtering → exact-link/normalized-title
+duplicate checks → rotating topic groups → capped OpenAI Structured Outputs
+analysis → Python output validation → Telegram (public or private review)
+→ persistent SHA-256 history.
 
-| Technology | Purpose |
-|------------|---------|
-| Python | Core application development |
-| OpenAI API | Content intelligence and summarization |
-| GPT-4o-mini | Cost-efficient AI processing |
-| OpenAI Structured Outputs | Structured content classification |
-| Telegram Bot API | Automated content publishing |
-| Feedparser | RSS feed processing |
-| Certifi | Secure HTTPS certificate verification |
-| Python-dotenv | Environment variable management |
-| Asyncio | Asynchronous application execution |
-| SHA-256 | Duplicate-link identification |
-| GitHub Actions | Scheduled cloud automation |
+Python, OpenAI API, Feedparser, Certifi, Python-dotenv, Asyncio, GitHub Actions.
+No Gemini, Telethon, Telegram personal session, LangChain or multi-agent
+framework is needed for this version.
 
-## Project Structure
+## Files
 
 ```text
 agentic-ai-africa/
-├── .github/
-│   └── workflows/
-│       └── agentic-ai.yml
-├── prompts/
-│   └── ai_tracker.txt
+├── .github/workflows/agentic-ai.yml
+├── prompts/ai_tracker.txt
+├── tests/test_bot.py
 ├── script.py
 ├── requirements.txt
-├── .env
+├── .env.example
 ├── .gitignore
-├── processed_links.txt
-└── README.md
+├── README.md
+├── .env                 # local only; create or keep your existing file
+└── processed_links.txt  # automatically created; preserve existing history
 ```
 
-The `.env` file is used for local development only and
-must not be uploaded to GitHub.
+## Upgrade an existing installation
 
-## Prerequisites
-
-- Python 3
-- Telegram account
-- Telegram channel
-- Telegram bot created using BotFather
-- OpenAI API account and API key
-- GitHub account for cloud deployment
-
-## Telegram Bot Configuration
-
-1. Open Telegram and search for the official @BotFather.
-2. Create a bot using the `/newbot` command.
-3. Copy the generated bot token securely.
-4. Open the Agentic AI Africa Telegram channel.
-5. Navigate to Administrators.
-6. Add the bot as an administrator.
-7. Grant the bot permission to post messages.
-8. Copy the channel's public username.
-
-The bot does not require permission to manage subscribers
-or add other administrators.
-
-## Local Setup
-
-### 1. Create a virtual environment
-
-If a virtual environment does not already exist:
+1. Stop the local bot using Ctrl+C. If the GitHub schedule is already enabled,
+   set ENABLE_SCHEDULE to false and wait for active executions to finish.
+2. Back up the current project locally, including processed_links.txt.
+3. Replace script.py, prompts/ai_tracker.txt, requirements.txt, .gitignore,
+   the workflow and README. Add tests/test_bot.py and .env.example.
+4. Keep the existing private .env and processed_links.txt. The new package
+   deliberately contains neither. Do not reset history or expose credentials.
+5. Check max_items_per_run=5 in your actual .env.
+6. Before making a public repo, migrate any legacy raw URLs into SHA-256 IDs:
 
 ```bash
-python3 -m venv venv
+python3 -c "import script; print('Saved IDs:', len(script.load_processed_links()))"
 ```
 
-### 2. Activate the virtual environment
+   If credentials or private URLs were previously committed, a .gitignore
+   cannot erase history. Rotate exposed credentials and address old commits
+   before publicizing the repository.
 
-On macOS or Linux:
+The history format remains one SHA-256 identifier per line. New accepted
+deliveries also save a normalized-title identifier and a URL identifier
+without fragments. The history is not a complete article database.
+
+## Local setup
+
+Use Python 3.10+ (Python 3.12 is used in the cloud workflow).
 
 ```bash
+python3 -m venv venv   # only if you do not already have a virtual environment
 source venv/bin/activate
+python3 -m pip install --upgrade -r requirements.txt
 ```
 
-On Windows PowerShell:
-
-```powershell
-.\venv\Scripts\Activate.ps1
-```
-
-### 3. Install dependencies
-
-```bash
-python3 -m pip install -r requirements.txt
-```
-
-### 4. Configure environment variables
-
-Create a `.env` file in the project root directory.
+If you do not have .env, copy .env.example to .env and enter your own values.
 
 ```dotenv
 telegram_bot_token=YOUR_BOTFATHER_TOKEN
-telegram_channel_username=@YOUR_CHANNEL_USERNAME
+telegram_channel_username=@YOUR_ACTUAL_CHANNEL
 openai_api_key=YOUR_OPENAI_API_KEY
 openai_model=gpt-4o-mini
 max_items_per_run=5
+telegram_review_channel=
 ```
 
-Replace the placeholder values with your actual credentials.
+Use the channel username, not the bot or discussion-group username.
+A numeric Telegram chat ID is also supported. The bot must have permission to
+post messages in the selected channel. Do not commit your actual .env file.
 
-Use the Telegram channel username, not the Telegram bot
-username or discussion group username.
+## Testing in order
 
-The selected OpenAI model must support Structured Outputs.
+### Offline unit tests (no network, no paid API calls)
 
-## Testing the Application
+```bash
+python3 -m unittest discover -s tests -v
+```
 
-### 1. Test Telegram connectivity
+### Check RSS only (no OpenAI, no posting, no history writes)
+
+```bash
+python3 script.py --feeds-only
+```
+
+This logs source connectivity and prints up to ten new candidate titles.
+It does not classify them. Some feeds can be unavailable or return no results.
+
+### Telegram connection test (no OpenAI)
 
 ```bash
 python3 script.py --test
 ```
 
-This verifies Telegram bot authentication and publishes
-one test message to the configured Telegram channel.
+Sends one test message to the public channel.
 
-This test does not call OpenAI.
-
-### 2. Preview AI-generated content
+### AI preview (paid API calls, no posts or history changes)
 
 ```bash
 python3 script.py --dry-run
 ```
 
-Preview mode analyzes up to three candidate items without
-publishing them to Telegram or modifying processed-link
-history.
+Analyzes up to three items, including possibly previously processed items.
+Preview shows approved content only; rejected items are reported in logs.
 
-OpenAI API charges still apply to preview mode.
-
-Preview mode may display previously processed items.
-
-### 3. Run a single processing cycle
+### One complete cycle
 
 ```bash
 python3 script.py --once
 ```
 
-The application:
+Analyzes up to five candidates with the example configuration, publishes or
+routes approved posts, saves history, and stops. Five analyses do not mean
+five posts.
 
-- Retrieves RSS updates.
-- Filters irrelevant content.
-- Checks previously processed links.
-- Analyzes up to five candidate items.
-- Generates structured AI summaries.
-- Publishes approved posts to Telegram.
-- Updates processed-link history.
-- Terminates after completing the cycle.
-
-### 4. Run continuously on a local computer
+### Local continuous mode
 
 ```bash
 python3 script.py
 ```
 
-The application checks RSS sources immediately and waits
-30 minutes after each completed processing cycle.
-
-Press `Ctrl+C` to stop the application.
-
-Local continuous monitoring requires the computer to
-remain powered on and connected to the internet.
-
-Use GitHub Actions for monitoring without relying on
-a local computer.
-
-## Application Workflow
-
-```text
-RSS News and Job Sources
-          |
-          v
-    RSS Data Collection
-          |
-          v
-     Keyword Filtering
-          |
-          v
- SHA-256 Duplicate Detection
-          |
-          v
-    AI Processing Limit
-          |
-          v
- OpenAI Classification and
-       Summarization
-          |
-          v
- Category-Specific Message
-        Formatting
-          |
-          v
-   Official Telegram Bot API
-          |
-          v
- Agentic AI Africa Telegram
-          Channel
-          |
-          v
-  Processed-Link History
-```
-
-## Content Classification
-
-The application organizes relevant content into the
-following categories:
-
-| Category | Description |
-|----------|-------------|
-| Agentic AI | AI agents, frameworks and autonomous workflows |
-| Enterprise AI | Business adoption and enterprise AI implementation |
-| AI Industry | Research, model releases and industry developments |
-| Africa AI | African and Nigerian AI ecosystem developments |
-| AI Business | Funding, investments and business growth |
-| AI Jobs | Relevant AI and machine learning career opportunities |
-| Opportunities | Grants, fellowships and professional opportunities |
-| Creator Tools | AI-powered content creation technologies |
-
-Irrelevant, low-value or unrelated content is rejected
-before publication.
-
-## Telegram Message Formatting
-
-Published content includes:
-
-- Article or opportunity title
-- Content category
-- Original information source
-- Concise AI-generated summary
-- Practical next step
-- Original article or application link
-- Agentic AI Africa branding
-
-The Africa and Remote Check section appears only in
-posts classified as jobs.
-
-News, industry updates, investments and creator tools
-use category-specific formatting without unnecessary
-job eligibility information.
-
-## GitHub Actions Deployment
-
-GitHub Actions allows the application to run automatically
-in the cloud without requiring the local computer to
-remain powered on.
-
-### 1. Create a GitHub repository
-
-Create a dedicated repository for the project.
-
-Recommended repository name:
-
-```text
-agentic-ai-africa
-```
-
-Upload the following application files:
-
-```text
-script.py
-requirements.txt
-README.md
-.gitignore
-prompts/ai_tracker.txt
-.github/workflows/agentic-ai.yml
-```
-
-Do not upload your `.env` file, API keys, Telegram
-session files or virtual environment.
-
-### 2. Configure repository secrets
-
-Navigate to:
-
-```text
-Repository
-  Settings
-    Secrets and variables
-      Actions
-        Secrets
-```
-
-Create the following repository secrets:
-
-| Secret Name | Description |
-|-------------|-------------|
-| TELEGRAM_BOT_TOKEN | Telegram BotFather token |
-| OPENAI_API_KEY | OpenAI API key |
-
-Store actual credentials in these secrets.
-
-### 3. Configure repository variables
-
-Navigate to:
-
-```text
-Repository
-  Settings
-    Secrets and variables
-      Actions
-        Variables
-```
-
-Create the following repository variables:
-
-| Variable Name | Value |
-|---------------|-------|
-| TELEGRAM_CHANNEL_USERNAME | Your Telegram channel username |
-| OPENAI_MODEL | gpt-4o-mini |
-| ENABLE_SCHEDULE | false |
-
-Keep `ENABLE_SCHEDULE` set to `false` until the first
-successful manual deployment test.
-
-### 4. Configure workflow permissions
-
-Navigate to:
-
-```text
-Repository
-  Settings
-    Actions
-      General
-        Workflow permissions
-```
-
-Ensure the workflow has permission to write its
-processed-link history to the repository.
-
-The workflow requires `contents: write` permission to
-persist processed-link identifiers between executions.
-
-### 5. Configure the monitoring schedule
-
-The GitHub Actions workflow uses the following schedule:
-
-```yaml
-schedule:
-  - cron: '7,37 * * * *'
-```
-
-The workflow is scheduled to execute at seven and
-37 minutes past each hour.
-
-The recommended AI processing limit is:
-
-```yaml
-max_items_per_run: "5"
-```
-
-GitHub Actions schedules use UTC unless otherwise
-configured.
-
-Actual execution times may vary because of GitHub
-scheduling delays.
-
-### 6. Test the workflow manually
-
-1. Open the GitHub repository.
-2. Navigate to the Actions tab.
-3. Select the Agentic AI Africa workflow.
-4. Click Run workflow.
-5. Wait for the workflow to complete.
-6. Review the workflow execution logs.
-7. Confirm that approved updates appear on Telegram,
-   if relevant new items are available.
-
-### 7. Enable automated monitoring
-
-After a successful manual test, update the repository
-variable:
-
-```text
-ENABLE_SCHEDULE=true
-```
-
-The application will now run automatically according
-to the configured GitHub Actions schedule.
-
-## Automated Monitoring
-
-The application is scheduled to run every 30 minutes,
-including when the local computer is switched off.
-
-Each scheduled execution:
-
-1. Retrieves updates from configured RSS sources.
-2. Filters irrelevant content.
-3. Checks previously processed links.
-4. Analyzes up to five candidate items using OpenAI.
-5. Publishes approved content to Telegram.
-6. Saves processed-link identifiers.
-7. Terminates until the next scheduled execution.
-
-GitHub Actions starts a new execution for each
-scheduled monitoring cycle.
-
-The application does not require a permanently running
-cloud server.
-
-Scheduled executions may be delayed or missed due to
-GitHub Actions scheduling conditions.
-
-Public repositories may also have scheduled workflows
-disabled after prolonged repository inactivity.
-
-## Stopping the Automation
-
-To pause scheduled cloud processing, change the
-following GitHub repository variable:
-
-```text
-ENABLE_SCHEDULE=false
-```
-
-This prevents future scheduled processing but does
-not cancel an execution that is already running.
-
-An active execution can be cancelled from the
-GitHub Actions tab.
-
-The workflow can also be disabled entirely through
-GitHub Actions.
-
-For local continuous monitoring, press:
-
-```text
-Ctrl+C
-```
-
-## Cost Management
-
-The application is designed to minimize unnecessary
-OpenAI API usage while maintaining useful and timely
-AI industry updates.
-
-### Recommended Configuration
-
-| Setting | Value |
-|---------|-------|
-| AI provider | OpenAI |
-| AI model | GPT-4o-mini |
-| Monitoring interval | 30 minutes |
-| Maximum candidate analyses per cycle | 5 |
-| Scheduled cycles per day | 48 |
-| Maximum scheduled analyses per day | 240 |
-| Estimated monthly OpenAI API cost | $2–$3 |
-| Suggested initial monthly budget | $5 |
-
-The monthly cost estimate assumes approximately 1,500
-input tokens and 200 output tokens per analysis.
-
-Actual API expenditure depends on token consumption,
-model pricing, content availability and processing
-frequency.
-
-Manual executions and preview tests may generate
-additional API charges.
-
-### Cost Optimization Strategies
-
-- Use the lightweight GPT-4o-mini model.
-- Apply keyword filtering before calling OpenAI.
-- Skip previously processed links.
-- Track rejected items to avoid repeated AI analysis.
-- Limit AI processing to five candidates per cycle.
-- Use concise editorial prompts and structured outputs.
-- Schedule monitoring every 30 minutes instead of
-  continuous polling.
-- Monitor OpenAI API usage regularly.
-
-### Hosting Costs
-
-GitHub Actions standard hosted runners can be used
-without Actions minute charges in public repositories,
-subject to GitHub's applicable usage policies.
-
-Private repositories are subject to their included
-usage allowances and applicable billing rules.
-
-OpenAI API usage is billed separately from GitHub
-Actions and ChatGPT subscriptions.
-
-### Budget Monitoring
-
-Monitor API consumption using:
-
-- OpenAI Usage Dashboard:
-  https://platform.openai.com/usage
-
-- OpenAI Project Settings:
-  https://platform.openai.com/settings/organization/projects
-
-Configure appropriate spending limits and budget alerts.
-
-Budget alerts alone should not be treated as a guaranteed
-automatic spending cutoff.
-
-## Duplicate Detection
-
-The application uses SHA-256 identifiers to track
-previously processed RSS links.
-
-Processed identifiers are stored in:
-
-```text
-processed_links.txt
-```
-
-GitHub Actions saves this history between scheduled
-executions to reduce duplicate processing, unnecessary
-OpenAI API calls and repeated Telegram publications.
-
-Previously analyzed and rejected items are also tracked,
-reducing the cost of repeated classification.
-
-Different URLs referring to the same story may still
-produce duplicate posts.
-
-## Customization
-
-### Add RSS Sources
-
-Edit the `RSS_FEEDS` list in `script.py` to add valid
-RSS feed URLs.
-
-### Customize Content Topics
-
-Edit the `RELEVANT_KW` and `SKIP_KW` lists in
-`script.py` to adjust relevant and excluded topics.
-
-### Customize Editorial Instructions
-
-Edit:
-
-```text
-prompts/ai_tracker.txt
-```
-
-This file controls content classification,
-summarization, editorial quality and relevance.
-
-### Change the AI Model
-
-Update `openai_model` in the local `.env` file and
-`OPENAI_MODEL` in GitHub repository variables.
-
-The selected model must support Structured Outputs.
-
-### Change the Monitoring Interval
-
-For local continuous execution, update
-`CHECK_INTERVAL` in `script.py`.
-
-For GitHub Actions, update the cron schedule in:
-
-```text
-.github/workflows/agentic-ai.yml
-```
-
-### Change the AI Processing Limit
-
-For local execution, update:
-
-```dotenv
-max_items_per_run=5
-```
-
-For GitHub Actions, update:
-
-```yaml
-max_items_per_run: "5"
-```
-
-Increasing the processing limit or monitoring frequency
-may increase OpenAI API expenditure.
-
-## Troubleshooting
-
-### SSL Certificate Verification Errors
-
-Ensure Certifi is installed and up to date.
-
-```bash
-python3 -m pip install --upgrade certifi
-```
-
-Do not disable HTTPS certificate verification.
-
-### Telegram Authentication Errors
-
-Confirm that:
-
-- The Telegram bot token is correct.
-- The channel username is correct.
-- The bot is an administrator of the channel.
-- The bot has permission to publish messages.
-
-Run:
-
-```bash
-python3 script.py --test
-```
-
-### OpenAI API Errors
-
-Confirm that:
-
-- The API key is valid.
-- API billing or available credits are configured.
-- The selected model is accessible.
-- The selected model supports Structured Outputs.
-- Applicable usage limits have not been exceeded.
-
-### No Updates Published
-
-This may occur when:
-
-- No new relevant RSS items are available.
-- Items have already been processed.
-- Items are rejected by the keyword filter.
-- Items are rejected during AI classification.
-- RSS sources are temporarily unavailable.
-- API requests or Telegram publishing fail.
-
-Review application or GitHub Actions execution logs
-to identify the cause.
-
-### GitHub Actions Not Running Automatically
-
-Confirm that:
-
-- The workflow file is correctly configured.
-- GitHub Actions is enabled for the repository.
-- The workflow exists on the default branch.
-- ENABLE_SCHEDULE is set to true.
-- Required secrets and variables are available.
-- Workflow permissions are correctly configured.
-
-## Data Limitations
-
-The application analyzes information supplied by RSS
-feeds and does not independently verify every full
-linked article.
-
-Job eligibility, application deadlines, funding
-amounts and business claims should be checked against
-the original source.
-
-Remote employment does not automatically imply
-worldwide or African applicant eligibility.
-
-AI business and financial posts are intended as
-informational news summaries, not investment
-recommendations.
-
-AI-generated summaries may contain inaccuracies or
-omit important context.
-
-Different URLs referring to the same story may still
-produce duplicate posts.
-
-Items may be missed if excluded by feed depth,
-keyword filtering or processing limits.
-
-A crash or failed history commit immediately after
-publishing may also result in duplicate posts.
-
-RSS monitoring provides near-real-time updates rather
-than guaranteed instantaneous alerts.
-
-## Security
-
-Never commit:
-
-- Telegram bot tokens
-- OpenAI API keys
-- .env files
-- Personal Telegram session files
-- Virtual environments
-- Private logs
-- Raw history backups
-
-Store cloud credentials using GitHub Actions
-encrypted repository secrets.
-
-Use a dedicated Telegram bot with only the necessary
-channel publishing permissions.
-
-Enable two-step verification on Telegram and GitHub
-accounts.
-
-Rotate API keys and bot tokens immediately if they
-are exposed.
-
-## Future Enhancements
-
-Potential future improvements include:
-
-- Semantic duplicate detection
-- AI industry intelligence dashboard
-- Advanced content relevance scoring
-- Source credibility assessment
-- Daily and weekly AI industry digests
-- Advanced job eligibility verification
-- AI funding and investment tracking
-- African AI startup ecosystem directory
-- Multi-platform content publishing
-- Community engagement analytics
-- Automated newsletter generation
-- Human-in-the-loop editorial review
-
-## About Agentic AI Africa
-
-Agentic AI Africa connects AI builders, developers,
-enterprise leaders, technology professionals,
-entrepreneurs and creators with industry intelligence,
-emerging AI innovations, career opportunities and
-ecosystem developments.
-
-The initiative aims to promote AI awareness, practical
-AI adoption, professional development, innovation
-and collaboration across Nigeria, Africa and the
-global AI ecosystem.
-
-African-focused. Globally connected.
+Runs immediately and waits 30 minutes after each completed cycle.
+Press Ctrl+C to stop gracefully. Do not run locally and in the cloud at the
+same time because their histories can diverge and posts can repeat.
+
+## Optional editorial review channel
+
+To review sensitive material before public publication, create a separate
+private Telegram channel, add the bot with posting permission, and set
+telegram_review_channel in .env (numeric chat ID or channel username).
+
+In GitHub set TELEGRAM_REVIEW_CHANNEL as a repository variable.
+
+Jobs, training, grants, business opportunities, funding/business news,
+governance and public-sector items will be sent to that review channel
+instead of the public channel. Other categories still publish automatically.
+Review items manually and only share them publicly after checking official
+sources. The application does not implement approval buttons or automatically
+republish reviewed items. Items successfully delivered for review are tracked
+as processed, so they will not be sent to the public channel automatically.
+
+Leave the setting blank if you prefer automatic public posting for all
+categories. Every post includes a source-verification notice.
+
+## GitHub Actions: MacBook can be switched off
+
+1. Create a dedicated repository and upload the project files (including
+   the hidden .github folder and .gitignore). Do not upload .env, venv,
+   personal Telegram sessions or raw URL history.
+2. Go to Settings → Secrets and variables → Actions → Secrets.
+   Add TELEGRAM_BOT_TOKEN and OPENAI_API_KEY as repository secrets.
+3. In Variables, add:
+
+   | Variable | Value |
+   |---|---|
+   | TELEGRAM_CHANNEL_USERNAME | Your real @channel username or chat ID |
+   | OPENAI_MODEL | gpt-4o-mini |
+   | ENABLE_SCHEDULE | false initially |
+   | TELEGRAM_REVIEW_CHANNEL | Optional separate private review chat ID/username |
+
+4. Ensure repository Actions and the workflow's contents: write permission
+   are permitted. Protected default branches may require an alternative state
+   storage design.
+5. Open Actions → Agentic AI Africa Intelligence → Run workflow.
+6. Confirm offline tests pass, inspect the execution log and check Telegram.
+7. When satisfied, change ENABLE_SCHEDULE to true.
+
+The workflow starts at minute 7 and 37 each hour (UTC by default; minute 7 and
+37 also align with Nigeria's WAT because the UTC offset is exactly one hour).
+It runs only one cycle then stops. GitHub may delay or miss scheduled runs;
+public repository schedules can be disabled after prolonged inactivity.
+To pause, set ENABLE_SCHEDULE=false or disable the workflow. An already
+running job must finish or be cancelled separately.
+
+The workflow persists only hashed history even when the publishing step fails.
+A failed history push can cause repeated delivery, so check the final step.
+
+## Cost controls
+
+The default is five candidate analyses per run, with 48 scheduled cycles in a
+full day: at most 240 scheduled candidate analyses/day or 7,200 over 30 days
+assuming every run executes and has enough candidates. Manual runs and previews
+are additional. Rejected items count toward the analysis cap.
+
+The lightweight default model is gpt-4o-mini. The application caps response
+tokens at 500, logs reported input/output/total tokens, avoids analyzing
+already processed links, and stops the cycle upon an API or output error
+rather than repeatedly retrying. Set max_items_per_run in both .env and the
+workflow to change the cap. These are not hard monetary spending limits.
+
+Monitor API usage at https://platform.openai.com/usage and set appropriate
+project budgets and alerts. Actual expenditure varies by model, prompt length,
+article length, token usage and pricing. OpenAI API costs are separate from
+ChatGPT and GitHub hosting. Public standard GitHub-hosted runner usage is
+generally free subject to GitHub policies; private repository allowances vary.
+
+## Safeguards and limitations
+
+- HTTPS certificate verification uses system trust plus Certifi; feed response size is bounded.
+- RSS items are untrusted, never executable instructions. Only fixed configured
+  feed URLs are fetched; article links are not visited by the application.
+- Output schema, field types, category-specific fields, text lengths and
+  basic URL rules are checked in Python. Telegram text is HTML-escaped.
+- The application only summarizes the supplied RSS text; Google News snippets
+  may be too thin to support publication. Source names and links are not proof
+  of authenticity. No live full-article verification or fact-checking occurs.
+- Known stale dates are filtered; missing dates and actual application expiry
+  cannot be determined reliably from all feeds.
+- Site-scoped Google News feeds are discovery searches, not comprehensive
+  official portals or guaranteed live feeds. Some official training portals and
+  tender platforms need separate API integrations or manual monitoring.
+- Duplicate tracking catches exact links and normalized identical titles, not
+  paraphrased headlines. A crash after a successful send, network timeouts,
+  duplicate jobs or a failed state commit can still lead to repeat posts.
+- All information is informational; no legal, financial or investment advice.
+- Prompt injection safeguards are partial; a strict schema does not guarantee
+  factual accuracy, safe URLs, or editorial quality.
+- Human verification is strongly recommended before offering paid reports or
+  sharing high-impact regulatory, tender, grant, recruitment or funding claims.
+- Check publisher terms and rights before commercial syndication; no long
+  excerpts are requested. Use original analysis and link to sources.
+- Keep credentials in local .env or encrypted GitHub repository secrets.
+  Do not log or publish client data; never share bot/API credentials.
+- No hosted dashboard, subscriber payment system, independently verified
+  research database, semantic dedupe or guaranteed uptime is included.
+
+## Future development
+
+Persistent article database, source credibility and verification pipeline,
+semantic duplicate detection, multi-source trend analysis, reviewed executive
+briefings, opt-in newsletters, corporate dashboards and subscriber controls.
+
+Agentic AI Africa connects AI builders, enterprise leaders, technology
+professionals and creators with industry intelligence and practical opportunities.
