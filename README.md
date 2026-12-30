@@ -1,17 +1,83 @@
 # Agentic AI Africa — AI Intelligence & Editorial Platform
 
-An AI-powered industry intelligence, opportunity monitoring
+An AI-assisted industry intelligence, opportunity monitoring
 and editorial automation platform for African businesses,
 government institutions, AI engineers, founders, professionals,
 students and creators.
 
 The platform combines RSS monitoring, OpenAI Structured Outputs,
-evidence validation, branded infographic generation and
+source evidence checks, branded infographic generation and
 human-in-the-loop editorial workflows.
 
 **African-focused. Globally connected.**
 
-## Overview
+## Project Overview
+
+| Item | Description |
+|---|---|
+| Project | Agentic AI Africa Intelligence |
+| Organisation | Agentic AI Africa Network Ltd |
+| Project type | Applied AI engineering and workflow automation |
+| Development started | December 2026 |
+| Development status | Active development |
+| Primary language | Python |
+| Deployment | GitHub Actions |
+| AI integration | OpenAI API |
+| Delivery channels | Telegram and manually published LinkedIn content |
+| Editorial approach | Human-in-the-loop review |
+
+## AI Engineering Portfolio
+
+This project is an applied AI engineering initiative designed
+to demonstrate the integration of large language models,
+external APIs, structured data processing, workflow automation
+and human oversight in a practical business application.
+
+The objective is to develop a reliable foundation for AI-assisted
+industry intelligence and professional editorial workflows,
+with particular attention to Africa and the global AI ecosystem.
+
+The platform demonstrates practical engineering capabilities
+that are relevant to enterprise AI applications, including:
+
+- External data ingestion and RSS processing
+- LLM-based classification and information extraction
+- Structured AI outputs and schema validation
+- Configurable AI model integration
+- API integration and automated content delivery
+- Source reference and evidence checks
+- Duplicate detection and processing history
+- Programmatic infographic generation
+- Human-in-the-loop editorial review
+- Offline testing and live integration testing
+- Scheduled cloud-based workflow execution
+- Environment variable and credential management
+
+The platform is an independently developed solution and
+an evolving AI engineering portfolio project.
+
+It is not a fully autonomous LinkedIn publishing system.
+
+## Business Problem
+
+The AI ecosystem produces a large volume of information
+across research publications, technology news, government
+initiatives, commercial opportunities and professional
+development resources.
+
+Manually monitoring, organising and reviewing this information
+can be time-consuming.
+
+The project explores how AI-assisted workflows can support:
+
+- Continuous industry information monitoring
+- Relevant information classification
+- Concise intelligence summaries
+- Professional educational and technical content
+- Structured editorial review
+- Improved information accessibility for African audiences
+
+## Platform Components
 
 The platform consists of two complementary systems.
 
@@ -24,13 +90,13 @@ through the official Telegram Bot API.
 
 ### Agentic AI Africa Editorial
 
-An AI-assisted editorial system that produces original
-professional LinkedIn articles, business and technical
+An AI-assisted editorial system that produces professional
+LinkedIn post drafts, original business and technical
 commentary, and branded educational infographics.
 
 Generated content is delivered to a private Telegram
-editorial review channel for human approval before manual
-publication on LinkedIn.
+editorial review channel for human assessment before
+manual publication on LinkedIn.
 
 ## Content Coverage
 
@@ -59,7 +125,7 @@ in relevant job posts.
 
 ## System Architecture
 
-### Public intelligence workflow
+### Public Intelligence Workflow
 
 ```mermaid
 flowchart TD
@@ -73,20 +139,27 @@ flowchart TD
     G --> H
 ```
 
-### LinkedIn editorial workflow
+### LinkedIn Editorial Workflow
 
 ```mermaid
 flowchart TD
-    A[RSS Sources] --> B[Evidence Cleaning and Link Validation]
+    A[RSS Sources] --> B[Evidence Cleaning and Link Checks]
     B --> C[OpenAI Responses API]
     D[Educational Topic Bank] --> C
     C --> E[Structured Editorial Output]
-    E --> F[Evidence and Content Validation]
-    F --> G[Article and Infographic Generation]
+    E --> F[Evidence and Content Checks]
+    F --> G[Post and Infographic Generation]
     G --> H[Private Telegram Editorial Review]
-    H --> I[Human Approval]
+    H --> I[Human Verification and Approval]
     I --> J[Manual LinkedIn Publication]
 ```
+
+The editorial workflow separates AI-assisted content
+generation from final publication authority.
+
+The human editor remains responsible for reviewing the
+factual accuracy, source references, technical relevance
+and suitability of each publication.
 
 ## Technology Stack
 
@@ -97,7 +170,7 @@ flowchart TD
 | OpenAI Responses API | Advanced editorial generation |
 | Structured Outputs | Schema-constrained AI responses |
 | Feedparser | RSS processing |
-| HTTPX | Direct URL validation and document delivery |
+| HTTPX | Direct URL checks and HTTP communication |
 | Certifi | HTTPS certificate verification |
 | Pillow | Branded infographic rendering |
 | Python-dotenv | Local environment configuration |
@@ -107,7 +180,8 @@ flowchart TD
 | GitHub Actions | Scheduled cloud automation |
 
 No personal Telegram session, Gemini API, LinkedIn API,
-LangChain or multi-agent framework is required for this version.
+LangChain, LangGraph or multi-agent framework is required
+for the current implementation.
 
 ## AI Model Configuration
 
@@ -115,25 +189,25 @@ The application supports separate models for each workflow.
 
 | System | Model configuration |
 |---|---|
-| Telegram intelligence | openai_model |
-| LinkedIn editorial | linkedin_model |
+| Telegram intelligence | `openai_model` |
+| LinkedIn editorial | `linkedin_model` |
 
 The public intelligence system uses a lightweight model
 for frequent RSS classification and summarisation.
 
-The editorial system supports advanced reasoning models
+The editorial system supports compatible advanced models
 for deeper analysis and original professional content.
 
 Example configuration:
 
-- Telegram intelligence: gpt-4o-mini
-- LinkedIn editorial: gpt-6.2-sol
+- Telegram intelligence: `gpt-4o-mini`
+- LinkedIn editorial: `gpt-6.2-sol`
 
-GPT-6.3 Astra may also be configured for editorial generation
-when available to the OpenAI API account.
+Other compatible models may be configured according to
+availability within the OpenAI API account.
 
-The editorial script currently defaults to gpt-6.3-astra
-when linkedin_model is not configured.
+Configure model identifiers explicitly rather than
+depending on an implicit default.
 
 Model availability, pricing and capabilities may change.
 
@@ -179,7 +253,7 @@ agentic-ai-africa/
 The application creates draft folders, metadata and
 processing history automatically.
 
-The .env file, local draft folders and LinkedIn
+The `.env` file, local draft folders and LinkedIn
 editorial history must remain private.
 
 ## Local Setup
@@ -188,7 +262,7 @@ Use Python 3.10 or newer.
 
 The GitHub Actions workflows use Python 3.12.
 
-### 1. Create or activate a virtual environment
+### 1. Create or Activate a Virtual Environment
 
 Create a virtual environment only if one does not
 already exist.
@@ -198,7 +272,7 @@ python3 -m venv venv
 source venv/bin/activate
 ```
 
-### 2. Install dependencies
+### 2. Install Dependencies
 
 ```bash
 python3 -m pip install --upgrade -r requirements.txt
@@ -208,9 +282,10 @@ python3 -m pip install "Pillow>=10.1,<13" "httpx[socks]>=0.27,<1"
 python3 -m pip install --upgrade openai
 ```
 
-### 3. Configure environment variables
+### 3. Configure Environment Variables
 
-Create a local .env file using the following configuration.
+Create a local `.env` file using the following
+example configuration.
 
 ```dotenv
 telegram_bot_token=YOUR_BOT_TOKEN
@@ -231,7 +306,7 @@ and private editorial channel ID.
 The Telegram bot must have permission to post
 messages and documents in the configured channels.
 
-Never commit the actual .env file to GitHub.
+Never commit the actual `.env` file to GitHub.
 
 ## Telegram Intelligence System
 
@@ -247,16 +322,16 @@ Editorial prompt:
 prompts/ai_tracker.txt
 ```
 
-### Run offline unit tests
+### Run Offline Unit Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-No OpenAI or Telegram API calls are made by the
-offline unit tests.
+The offline tests do not require live OpenAI or
+Telegram API calls.
 
-### Check RSS feeds
+### Check RSS Feeds
 
 ```bash
 python3 script.py --feeds-only
@@ -267,35 +342,36 @@ selection of candidate titles.
 
 This does not call OpenAI or publish messages.
 
-### Test Telegram connectivity
+### Test Telegram Connectivity
 
 ```bash
 python3 script.py --test
 ```
 
-Sends one test message to the configured public channel.
+Sends one test message to the configured public
+Telegram channel.
 
 No OpenAI request is made.
 
-### Preview intelligence summaries
+### Preview Intelligence Summaries
 
 ```bash
 python3 script.py --dry-run
 ```
 
-Analyzes up to three candidate items without publishing
+Analyses candidate items without publishing
 or modifying processing history.
 
 OpenAI API charges may apply.
 
-### Run one processing cycle
+### Run One Processing Cycle
 
 ```bash
 python3 script.py --once
 ```
 
 Collects RSS items, applies filtering, performs
-OpenAI classification, publishes approved items
+OpenAI classification, publishes accepted items
 and updates processing history.
 
 The example configuration permits a maximum of five
@@ -303,7 +379,7 @@ candidate analyses per cycle.
 
 Five analyses do not guarantee five published posts.
 
-### Run continuously
+### Run Continuously
 
 ```bash
 python3 script.py
@@ -322,10 +398,10 @@ Separate histories may result in duplicate publication.
 ## Optional Public Intelligence Review
 
 For sensitive intelligence categories, configure
-telegram_review_channel with a separate private
+`telegram_review_channel` with a separate private
 Telegram channel ID or username.
 
-The following categories can be routed to private review:
+The following categories can be routed for private review:
 
 - Jobs
 - Training
@@ -335,13 +411,13 @@ The following categories can be routed to private review:
 - AI governance
 - Public-sector AI developments
 
-Other approved categories continue to publish automatically.
+Other accepted categories continue to publish automatically.
 
-Leave telegram_review_channel blank if automatic public
-publication is preferred for all approved categories.
+Leave `telegram_review_channel` blank if automatic public
+publication is preferred for accepted categories.
 
 This optional review destination is separate from
-linkedin_review_chat_id, which controls the LinkedIn
+`linkedin_review_chat_id`, which controls the LinkedIn
 editorial workflow.
 
 Content delivered for review is tracked as processed.
@@ -369,8 +445,8 @@ Editorial prompt:
 prompts/linkedin_editor.txt
 ```
 
-The editorial system generates original commentary
-for Agentic AI Africa's LinkedIn company page.
+The editorial system generates original AI-assisted
+commentary for the Agentic AI Africa LinkedIn company page.
 
 It does not automatically publish to LinkedIn.
 
@@ -405,19 +481,14 @@ Coverage includes:
 
 ### Editorial Generation Modes
 
-The LLM can select one of three modes.
-
 | Mode | Description |
 |---|---|
 | News | Original analysis supported by one or two publisher articles |
-| Education | Original AI-generated thought leadership based on an editorial topic |
-| Skip | Withhold content when suitable output cannot be generated |
+| Education | Original AI-assisted commentary based on an editorial topic |
+| Skip | Withhold content when a suitable output cannot be generated |
 
 Educational articles are generated dynamically by
 OpenAI using a bank of enterprise AI and business topics.
-
-The initial topic bank contains 40 topics across
-the Monday and Friday editions.
 
 The editorial prompt targets approximately 160–230
 words of substantive article content.
@@ -425,7 +496,7 @@ words of substantive article content.
 Python validates the returned structure, formats the
 article, processes references and renders the infographic.
 
-### Offline editorial tests
+### Offline Editorial Tests
 
 ```bash
 python3 -m py_compile linkedin_drafts.py review_base.py
@@ -438,7 +509,7 @@ numerical evidence checks and infographic generation.
 
 No OpenAI or Telegram requests are made.
 
-### Discover the private Telegram channel ID
+### Discover the Private Telegram Channel ID
 
 ```bash
 python3 linkedin_drafts.py --discover
@@ -447,7 +518,7 @@ python3 linkedin_drafts.py --discover
 The bot must receive a channel-post update for the
 private channel to appear in discovery results.
 
-### Test private Telegram connectivity
+### Test Private Telegram Connectivity
 
 ```bash
 python3 linkedin_drafts.py --test
@@ -456,7 +527,7 @@ python3 linkedin_drafts.py --test
 Sends sample content and a test graphic to the private
 editorial channel without OpenAI generation.
 
-### Inspect article links
+### Inspect Article Links
 
 ```bash
 python3 linkedin_drafts.py --check-links
@@ -465,9 +536,11 @@ python3 linkedin_drafts.py --check-links
 Checks direct publisher URL availability.
 
 A blocked, unavailable or empty source is not treated
-as verified evidence.
+as suitable evidence.
 
-### Inspect RSS evidence
+URL accessibility does not establish factual accuracy.
+
+### Inspect RSS Evidence
 
 ```bash
 python3 linkedin_drafts.py --evidence
@@ -476,33 +549,32 @@ python3 linkedin_drafts.py --evidence
 Displays accessible publisher links and their cleaned
 RSS summaries without making an OpenAI generation request.
 
-### Generate a Monday preview
+### Generate a Monday Preview
 
 ```bash
 python3 linkedin_drafts.py --preview --edition monday
 ```
 
-### Generate a Friday preview
+### Generate a Friday Preview
 
 ```bash
 python3 linkedin_drafts.py --preview --edition friday
 ```
 
-### Generate original educational content
+### Generate Original Educational Content
 
 ```bash
 python3 linkedin_drafts.py --preview --edition friday --education-only
 ```
 
 This mode bypasses news collection and asks the LLM
-to write an original educational article from the
-editorial topic bank.
+to generate an educational article using the topic bank.
 
 Preview generation may incur an OpenAI API charge.
 
 No Telegram or LinkedIn publication occurs in preview mode.
 
-### Open the newest draft folder
+### Open the Newest Draft Folder
 
 ```bash
 LATEST_DRAFT="$(ls -1d drafts/20*/ | sort -r | head -n 1)"
@@ -512,18 +584,19 @@ echo "$LATEST_DRAFT"
 open "$LATEST_DRAFT"
 ```
 
-This command is intended for macOS.
+This command is intended for macOS and assumes that at
+least one draft folder exists.
 
 Draft folder timestamps use the Africa/Lagos time zone.
 
 Alternatively, open the exact directory printed after
 successful preview generation.
 
-### Draft output files
+### Draft Output Files
 
 | File | Description |
 |---|---|
-| post.txt | Formatted LinkedIn article |
+| post.txt | Formatted LinkedIn post |
 | graphic.png | Branded square infographic |
 | comment.txt | Source references when applicable |
 | review.txt | Private evidence and editorial notes |
@@ -533,7 +606,7 @@ The infographic is generated locally using Pillow.
 
 The standard graphic size is 1200 × 1200 pixels.
 
-### Replay a saved AI response
+### Replay a Saved AI Response
 
 ```bash
 python3 linkedin_drafts.py --replay
@@ -542,24 +615,24 @@ python3 linkedin_drafts.py --replay
 Reprocesses the latest compatible local AI response
 without another OpenAI request.
 
-Replay cannot generate new content or recover
-responses from an earlier incompatible schema.
+Replay cannot generate new content or recover responses
+from an earlier incompatible schema.
 
-### Deliver an approved preview
+### Deliver a Saved Preview for Review
 
 ```bash
 python3 linkedin_drafts.py --send-preview "$LATEST_DRAFT"
 ```
 
-The LATEST_DRAFT variable must refer to a previously
-reviewed preview folder.
+The `LATEST_DRAFT` variable must refer to a previously
+generated and reviewed preview folder.
 
 This sends the saved article, infographic and
 editorial notes to the private Telegram channel.
 
 No new OpenAI generation request is made.
 
-### Generate and deliver directly for review
+### Generate and Deliver Directly for Review
 
 ```bash
 python3 linkedin_drafts.py --edition monday
@@ -578,17 +651,29 @@ Public LinkedIn publication remains manual.
 
 ## Human-in-the-Loop Editorial Workflow
 
-1. Collect and validate available source evidence.
-2. Generate original commentary using OpenAI.
-3. Validate the structured output.
-4. Render a branded infographic.
-5. Deliver privately to Telegram.
-6. Review the article, visual and source references.
-7. Correct any factual or editorial issues.
-8. Publish manually on the LinkedIn company page.
+1. Collect available source evidence.
+2. Clean and check source references.
+3. Generate original commentary using OpenAI.
+4. Validate the structured output.
+5. Render a branded infographic.
+6. Deliver the draft privately to Telegram.
+7. Review the article, visual and source references.
+8. Correct factual or editorial issues.
+9. Approve the final content manually.
+10. Publish on the LinkedIn company page.
 
-For news-based posts, open and read the original
-publisher articles before approving publication.
+```mermaid
+flowchart LR
+    A[AI-Generated Draft] --> B[Human Review]
+    B --> C{Suitable for Publication?}
+    C -->|Yes| D[Manual Publication]
+    C -->|Needs Revision| E[Correct and Verify]
+    E --> B
+    C -->|No| F[Reject Draft]
+```
+
+For news-based posts, review the original publisher
+articles before approving publication.
 
 For educational articles, verify technical accuracy
 and the suitability of hypothetical examples.
@@ -601,7 +686,7 @@ public publication.
 Both applications support cloud automation without
 requiring the local computer to remain switched on.
 
-### Repository secrets
+### Repository Secrets
 
 Configure these under:
 
@@ -615,36 +700,34 @@ Settings → Secrets and variables → Actions → Secrets
 
 Never place actual credentials in workflow source code.
 
-### Repository variables
+### Repository Variables
 
 | Variable | Purpose |
 |---|---|
 | TELEGRAM_CHANNEL_USERNAME | Public Telegram destination |
 | TELEGRAM_REVIEW_CHANNEL | Optional intelligence review destination |
 | OPENAI_MODEL | Public intelligence model |
+| LINKEDIN_MODEL | Dedicated editorial model, when mapped in the workflow |
 | ENABLE_SCHEDULE | Public intelligence scheduling |
 | ENABLE_LINKEDIN_DRAFTS | Editorial scheduling |
 
-Set OPENAI_MODEL to gpt-4o-mini or another compatible
-model selected for public intelligence.
+Set `OPENAI_MODEL` to a compatible model selected
+for public intelligence.
 
-The dedicated editorial model is selected by the
-linkedin_model environment variable.
-
-If no linkedin_model environment variable is supplied
-by GitHub Actions, the editorial script uses its default
-model, gpt-6.3-astra.
+The dedicated editorial model is selected through
+the `linkedin_model` environment variable.
 
 To configure the editorial model independently in
-GitHub Actions, create a LINKEDIN_MODEL repository
-variable and map it in the editorial generation step:
+GitHub Actions, create a `LINKEDIN_MODEL` repository
+variable and ensure the following mapping exists
+in the editorial generation step:
 
 ```yaml
 linkedin_model: ${{ vars.LINKEDIN_MODEL }}
 ```
 
-Set LINKEDIN_MODEL to gpt-6.2-sol if that is your
-preferred editorial model.
+Set `LINKEDIN_MODEL` to your preferred editorial model
+that is available within your OpenAI API account.
 
 ### Public Intelligence Workflow
 
@@ -652,7 +735,8 @@ preferred editorial model.
 .github/workflows/agentic-ai.yml
 ```
 
-The workflow starts at minutes 7 and 37 of each hour.
+The workflow is scheduled for minutes 7 and 37
+of each hour.
 
 ```yaml
 cron: '7,37 * * * *'
@@ -684,7 +768,7 @@ write permissions.
 .github/workflows/linkedin-drafts.yml
 ```
 
-The workflow runs twice weekly.
+The workflow is scheduled twice weekly.
 
 | Day | Time in Nigeria | Edition |
 |---|---|---|
@@ -713,17 +797,75 @@ The workflow provides manual execution modes.
 
 | Mode | Function |
 |---|---|
-| offline | Run local validation tests on the GitHub runner |
+| offline | Run validation tests on the GitHub runner |
 | draft | Generate and deliver private editorial content |
 
 The automatic edition selects Monday content on Mondays
 and Friday content on other days.
 
-The editorial workflow uses a separate hashed
-duplicate history stored in the GitHub Actions cache.
+The editorial workflow uses a separate duplicate
+history stored in the GitHub Actions cache.
 
-GitHub scheduling is subject to availability,
-service limitations and scheduling delays.
+GitHub scheduling is subject to service availability,
+limitations and scheduling delays.
+
+## Testing and Demonstrated Functionality
+
+The project has undergone local testing and
+live workflow testing.
+
+Demonstrated functionality includes:
+
+- RSS feed collection
+- AI-assisted classification and summarisation
+- Public Telegram intelligence delivery
+- Private Telegram editorial delivery
+- Local editorial preview generation
+- Educational content generation
+- Source reference formatting
+- Branded infographic generation
+- Offline editorial self-tests
+- Saved AI response replay
+- GitHub Actions execution
+- Human-reviewed LinkedIn publication
+
+The first technical editorial publication was
+successfully reviewed and manually published on
+the Agentic AI Africa LinkedIn company page
+in December 2026.
+
+This initial milestone demonstrates the end-to-end
+editorial workflow, from AI-assisted drafting
+to human-approved publication.
+
+It does not establish production-grade reliability,
+accuracy guarantees or enterprise customer adoption.
+
+## Example Application
+
+### Enterprise AI Approval Controls
+
+An example educational publication explores human
+approval controls for enterprise AI agents.
+
+The article covers:
+
+- Classifying agent actions according to business risk
+- Binding approval to the specific transaction
+- Monitoring the effectiveness of review workflows
+- Preventing unauthorised execution
+- Reviewing hypothetical enterprise use cases
+
+The generated article and infographic were delivered
+to the private editorial channel.
+
+The content was subsequently reviewed against
+relevant OWASP technical guidance before manual
+LinkedIn publication.
+
+This demonstrates the importance of combining
+AI-assisted content generation with human
+verification and publication control.
 
 ## Cost Management
 
@@ -736,8 +878,8 @@ per full day, the theoretical maximum is:
 - 240 candidate analyses per day
 - 7,200 candidate analyses over 30 days
 
-Actual usage depends on new eligible content,
-duplicate filtering, availability and successful runs.
+Actual usage depends on eligible content, duplicate
+filtering, availability and successful runs.
 
 The LinkedIn editorial workflow normally makes at most
 one explicit OpenAI generation request per scheduled run.
@@ -745,8 +887,8 @@ one explicit OpenAI generation request per scheduled run.
 Original educational content and news-based articles
 are generated through the same editorial request.
 
-The current editorial request uses a maximum of
-5,000 output tokens, including any reasoning tokens.
+The documented editorial configuration uses a maximum
+of 5,000 output tokens, including any reasoning tokens.
 
 Offline tests, local infographic rendering, saved
 response replay and saved preview delivery do not
@@ -775,8 +917,8 @@ The platform uses independent duplicate histories.
 | Public intelligence | processed_links.txt |
 | LinkedIn editorial | linkedin_history.json |
 
-Public intelligence tracks link and normalised title
-identifiers.
+Public intelligence tracks link and normalised
+title identifiers.
 
 Editorial delivery tracks selected source identifiers,
 headlines, educational topics and delivery slots.
@@ -784,15 +926,15 @@ headlines, educational topics and delivery slots.
 Original editorial responses are stored locally in
 the private drafts directory for replay.
 
-Exact duplicate detection does not guarantee semantic
-duplicate detection.
+Exact duplicate detection does not guarantee
+semantic duplicate detection.
 
 Local and cloud histories remain separate.
 
 Cache eviction, failed history persistence, timeouts
 or crashes after delivery may result in repeated drafts.
 
-## Security
+## Security and Responsible AI
 
 Keep the following files and directories private:
 
@@ -809,8 +951,8 @@ linkedin_history.json
 __pycache__/
 ```
 
-Keep only SHA-256 identifiers in any public processing
-history file.
+Keep only SHA-256 identifiers in any public
+processing history file.
 
 Additional safeguards include:
 
@@ -818,7 +960,7 @@ Additional safeguards include:
 - Bounded RSS response sizes
 - Structured AI responses
 - Fixed configured RSS sources
-- Direct publisher URL validation
+- Direct publisher URL checks
 - Source identifier validation
 - Supporting excerpt matching
 - Numerical evidence checks
@@ -829,17 +971,26 @@ Additional safeguards include:
 Prompt injection protections are partial and require
 continued evaluation.
 
-Never expose API credentials, bot tokens, private chat IDs,
-unpublished drafts or raw private history in a public repository.
+Never expose API credentials, bot tokens, private chat
+IDs, unpublished drafts or raw private history in
+a public repository.
 
 If credentials have previously been committed, rotate
-them immediately. Adding a .gitignore entry does not
-remove information from earlier Git history.
+them immediately and address the exposed Git history.
+
+Adding a `.gitignore` entry does not remove
+information from earlier Git commits.
+
+The editorial workflow incorporates human oversight
+as a practical responsible AI design principle.
+
+Human review reduces certain risks but does not
+guarantee that generated content is error-free.
 
 ## Data Quality and Limitations
 
-- The public intelligence system primarily analyses RSS
-  summaries and discovery feeds.
+- The public intelligence system primarily analyses
+  RSS summaries and discovery feeds.
 
 - The editorial system checks direct publisher URL
   availability and supporting RSS excerpts, but does
@@ -851,38 +1002,46 @@ remove information from earlier Git history.
 - Structured outputs and numerical validation reduce
   certain errors but cannot eliminate hallucinations.
 
-- The educational system produces original AI-assisted
-  commentary and hypothetical examples. These require
-  technical and editorial review.
+- Educational articles contain AI-assisted commentary
+  and hypothetical examples. These require technical
+  and editorial review.
 
-- The current educational topic bank is finite.
+- The educational topic bank is finite.
   Additional topics should be introduced over time.
 
-- Source coverage depends on RSS availability, publisher
-  access restrictions, configured keywords, freshness
-  filtering and candidate processing limits.
+- Source coverage depends on RSS availability,
+  publisher access restrictions, configured keywords,
+  freshness filtering and candidate processing limits.
 
 - Job eligibility, grant deadlines, commercial
-  opportunities and regulatory claims must be verified
-  with their original providers.
+  opportunities and regulatory claims must be
+  verified with their original providers.
 
-- No automatic LinkedIn publishing or approval-button
-  workflow is implemented.
+- No automatic LinkedIn publishing or automated
+  approval-button workflow is implemented.
 
-- No full article database, semantic duplicate detection,
-  subscriber dashboard or guaranteed uptime is provided.
+- No comprehensive article database, semantic
+  duplicate detection, subscriber dashboard or
+  guaranteed uptime is provided.
+
+- The project is under active development and
+  is not represented as an enterprise-certified
+  or production-grade intelligence service.
 
 - Content is informational and educational.
 
-- The platform does not provide investment, financial
-  or legal recommendations.
+- The platform does not provide investment,
+  financial or legal recommendations.
 
-- Review publisher terms and content rights before
-  commercial distribution or syndication.
+- Publisher terms and content rights should be
+  reviewed before commercial distribution or
+  syndication.
 
 ## Future Development
 
 Planned areas of development include:
+
+### Intelligence and Data Engineering
 
 - Expanded African and international source coverage
 - Persistent intelligence database
@@ -890,15 +1049,34 @@ Planned areas of development include:
 - Full-article evidence verification
 - Semantic duplicate detection
 - Multi-source trend analysis
+
+### Agentic AI and Workflow Engineering
+
+- Evaluation of LangGraph-based orchestration
+- Stateful AI workflows
+- Explicit approval and escalation mechanisms
+- Workflow observability
+- Automated evaluation and regression testing
+- Improved prompt injection safeguards
+- More robust output validation
+
+### Enterprise Applications
+
 - Executive intelligence briefings
 - Industry and sector monitoring dashboards
 - Reviewed professional newsletters
 - Subscriber and enterprise access controls
+- Enterprise knowledge retrieval
+- Integration with business information systems
+
+These items represent future development objectives
+and are not claimed as implemented capabilities.
 
 ## About Agentic AI Africa
 
-Agentic AI Africa is an African-focused AI, technology
-consulting and technical capacity-building initiative.
+Agentic AI Africa is an African-focused artificial
+intelligence, technology consulting and technical
+capacity-building initiative.
 
 Our mission is to support businesses, developers,
 professionals and institutions in understanding,
@@ -911,6 +1089,12 @@ Our focus areas include:
 - Technical capacity building
 - Applied AI engineering
 - AI industry intelligence
+
+The Agentic AI Africa Intelligence platform
+represents an early step in our broader initiative
+to develop practical AI-powered applications,
+strengthen technical capabilities and support
+responsible enterprise AI adoption.
 
 **Enterprise AI • Agentic Systems • Capacity Building**
 
