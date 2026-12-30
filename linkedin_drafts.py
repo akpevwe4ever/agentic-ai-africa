@@ -1,131 +1,108 @@
 #!/usr/bin/env python3
-"""Agentic AI Africa — private editorial draft workflow."""
+"""Agentic AI Africa — AI-assisted editorial review."""
 
 import argparse
 import asyncio
 import json
+import os
 import re
-import sys
 import tempfile
 
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from openai import AsyncOpenAI
 import review_base as base
 
 
 # ============================================================
-# CONFIGURATION
+# 1. CONFIGURATION
 # ============================================================
 
 ROOT = base.ROOT
 DRAFTS = ROOT / "drafts"
 CACHE = DRAFTS / "last_ai_response.json"
 
-original_collect = base.collect
+MODEL = os.getenv("linkedin_model") or "gpt-6.3-astra"
 
 
 # ============================================================
-# PREPARED EDUCATIONAL CONTENT
+# 2. EDITORIAL TOPIC BANK
 # ============================================================
+# The LLM generates original articles from these topics.
+# These are topic instructions, not prewritten posts.
 
-GUIDES = {
+TOPICS = {
+
     "monday": [
-        (
-            "How should an enterprise evaluate an AI pilot?",
-            "Before automating a workflow, define what a useful result would look like.",
-            [
-                (
-                    "Establish a baseline",
-                    "Record current processing time, errors and review effort."
-                ),
-                (
-                    "Test on examples",
-                    "Use representative cases and include difficult exceptions."
-                ),
-                (
-                    "Review the outcome",
-                    "Compare quality and cost before expanding the pilot."
-                ),
-            ],
-            "Begin with one bounded workflow and document the acceptance criteria."
-        ),
-        (
-            "Where should an AI agent request approval?",
-            "Consider an agent that prepares changes to supplier records. Define its permissions before deployment.",
-            [
-                (
-                    "Limit access",
-                    "Restrict access to the records required for the task."
-                ),
-                (
-                    "Validate the proposal",
-                    "Check the evidence and flag unresolved discrepancies."
-                ),
-                (
-                    "Require approval",
-                    "Ask an authorised person to approve any consequential change."
-                ),
-            ],
-            "Test these controls with fictional records before connecting live business systems."
-        ),
+
+        "AI agent approval boundaries",
+        "Evaluating a RAG system",
+        "Choosing a workflow for an AI pilot",
+        "Agent orchestration",
+        "ERP and CRM integration",
+        "AI observability",
+        "Prompt injection defence",
+        "Data quality for enterprise AI",
+        "Reliable tool execution",
+        "Testing agent workflows",
+        "Managing agent memory",
+        "Secure document retrieval",
+        "Monitoring AI operating costs",
+        "Human review of AI outputs",
+        "AI deployment acceptance criteria",
+        "AI incident response",
+        "Using AI with sensitive business records",
+        "Designing AI evaluations",
+        "Choosing between workflows and agents",
+        "Training enterprise AI users",
+
     ],
 
     "friday": [
-        (
-            "How can founders assess the value of an AI product?",
-            "An impressive AI demonstration is only one part of evaluating a business opportunity.",
-            [
-                (
-                    "Identify the problem",
-                    "Estimate the cost of the existing workflow."
-                ),
-                (
-                    "Validate customer demand",
-                    "Ask prospective customers what they would pay to solve it."
-                ),
-                (
-                    "Measure business value",
-                    "Compare expected benefits with delivery and operating costs."
-                ),
-            ],
-            "Use a small pilot to test these assumptions before expanding the product."
-        ),
-        (
-            "What should businesses evaluate before buying an AI tool?",
-            "A useful evaluation starts with the organisation's own needs and constraints.",
-            [
-                (
-                    "Check the use case",
-                    "Define the task and the quality of output required."
-                ),
-                (
-                    "Assess integration",
-                    "Identify data access, security and workflow requirements."
-                ),
-                (
-                    "Estimate total cost",
-                    "Include subscriptions, integration and ongoing review."
-                ),
-            ],
-            "Compare candidate tools on the same representative tasks before committing."
-        ),
+
+        "Unit economics of AI services",
+        "Build versus buy decisions",
+        "Evaluating AI vendors",
+        "Customer discovery for AI founders",
+        "Assessing commercial value of an AI product",
+        "AI skills for enterprise teams",
+        "Enterprise AI procurement",
+        "Responsible AI adoption in public services",
+        "AI startup business models",
+        "Commercial pilots in African markets",
+        "Evaluating AI partnerships",
+        "AI product pricing considerations",
+        "Data readiness for growing businesses",
+        "AI adoption in financial services",
+        "AI infrastructure planning",
+        "Linking AI projects to business objectives",
+        "Local language AI product design",
+        "Preparing for AI governance",
+        "Measuring adoption and customer retention",
+        "Scaling a validated AI pilot",
+
     ],
+
 }
 
 
 # ============================================================
-# VALIDATION HELPERS
+# 3. GENERAL VALIDATION HELPERS
 # ============================================================
 
 def check(ok, message):
     base.check(ok, message)
 
 
-def clean(value):
+def key(value):
+    return base.bot.link_key(value)
 
-    s = " ".join(value.split())
+
+def clean(summary):
+
+    s = " ".join(summary.split())
 
     s = re.split(
         r"\[\s*\.{3}\s*\]|…|\.{3}|\bThe post\b",
@@ -143,11 +120,249 @@ def clean(value):
 def collect(seen):
 
     return [
+
         dict(x, summary=s)
-        for x in original_collect(seen)
+
+        for x in base.collect(seen.copy())
+
         if len(s := clean(x["summary"])) >= 50
+
     ]
 
+
+# ============================================================
+# 4. DUPLICATE HISTORY
+# ============================================================
+
+def history():
+
+    if base.HISTORY.exists():
+
+        return set(
+            json.loads(base.HISTORY.read_text())
+        )
+
+    return set()
+
+
+def remember(keys):
+
+    temp = base.HISTORY.with_suffix(".tmp")
+
+    temp.write_text(
+        json.dumps(sorted(history() | keys))
+    )
+
+    temp.replace(base.HISTORY)
+
+
+def topic_for(edition, seen):
+
+    return next(
+
+        (
+            t for t in TOPICS[edition]
+
+            if key("education:" + t) not in seen
+        ),
+
+        ""
+
+    )
+
+
+# ============================================================
+# 5. OPENAI STRUCTURED OUTPUT SCHEMA
+# ============================================================
+
+def schema():
+
+    s = {"type": "string"}
+
+    def obj(**fields):
+
+        return {
+            "type": "object",
+            "properties": fields,
+            "required": list(fields),
+            "additionalProperties": False
+        }
+
+    def arr(item):
+
+        return {
+            "type": "array",
+            "items": item
+        }
+
+    return obj(
+
+        status={
+            "type": "string",
+            "enum": ["news", "education", "skip"]
+        },
+
+        headline=s,
+
+        opening=s,
+
+        evidence=arr(
+            obj(
+                id={"type": "integer"},
+                fact=s,
+                excerpt=s
+            )
+        ),
+
+        sections=arr(
+            obj(
+                heading=s,
+                body=s
+            )
+        ),
+
+        example=s,
+
+        action=s,
+
+        visual_title=s,
+
+        cards=arr(
+            obj(
+                label=s,
+                detail=s
+            )
+        ),
+
+    )
+
+
+# ============================================================
+# 6. ADVANCED OPENAI EDITORIAL GENERATION
+# ============================================================
+
+async def generate(rows, edition, topic):
+
+    api_key = os.getenv("openai_api_key")
+
+    check(api_key, "Missing openai_api_key.")
+
+    prompt = (
+        ROOT / "prompts" / "linkedin_editor.txt"
+    ).read_text(encoding="utf-8")
+
+    check(
+        prompt.strip(),
+        "Editorial prompt is empty."
+    )
+
+    items = [
+
+        dict(
+            id=i,
+            source=x["source"],
+            title=x["title"],
+            summary=x["summary"],
+            date=x["published"]
+        )
+
+        for i, x in enumerate(rows)
+
+    ]
+
+    data = dict(
+        edition=edition,
+        education_topic=topic,
+        items=items
+    )
+
+    print(
+        "Editorial model:",
+        MODEL,
+        "| Candidates:",
+        len(items)
+    )
+
+    async with AsyncOpenAI(
+
+        api_key=api_key,
+
+        timeout=180,
+
+        max_retries=0
+
+    ) as client:
+
+        response = await client.responses.create(
+
+            model=MODEL,
+
+            input=[
+
+                {
+                    "role": "developer",
+                    "content": prompt
+                },
+
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        data,
+                        ensure_ascii=False
+                    )
+                },
+
+            ],
+
+            reasoning={"effort": "low"},
+
+            max_output_tokens=5000,
+
+            store=False,
+
+            text={
+
+                "format": {
+
+                    "type": "json_schema",
+
+                    "name": "editorial_v6",
+
+                    "strict": True,
+
+                    "schema": schema(),
+
+                }
+
+            },
+
+        )
+
+    if response.usage:
+
+        print(
+            "Tokens: input =",
+            response.usage.input_tokens,
+            "| output =",
+            response.usage.output_tokens
+        )
+
+    check(
+
+        response.status == "completed"
+        and response.output_text,
+
+        "OpenAI response incomplete or refused. "
+        "No automatic retry."
+
+    )
+
+    return json.loads(response.output_text)
+
+
+# ============================================================
+# 7. NUMERICAL VALIDATION
+# ============================================================
 
 def numbers(s):
 
@@ -157,29 +372,55 @@ def numbers(s):
 
 
 # ============================================================
-# SOURCE-BASED EDITORIAL GENERATION
+# 8. EDITORIAL VALIDATION AND FORMATTING
 # ============================================================
 
-def news(d, rows):
+def compose(d, rows, topic):
+
+    status = d["status"]
 
     check(
-        d["status"] == "ready",
-        "Draft was withheld."
+        status in ("news", "education"),
+        "Editorial withheld."
     )
 
     evidence = d["evidence"]
 
     check(
-        1 <= len(evidence) <= 2,
-        "One or two sources required."
+
+        1 <= len(evidence) <= 2
+        if status == "news"
+        else not evidence,
+
+        "Invalid evidence count."
+
+    )
+
+    h = base.heading
+    text = base.text
+
+    title = text(d["headline"], 120)
+
+    sections = d["sections"]
+
+    check(
+        2 <= len(sections) <= 3,
+        "Two or three analytical sections required."
     )
 
     facts = []
-    links = []
+    refs = []
     notes = []
 
-    keys = set()
     hosts = set()
+
+    keys = {
+        base.bot.title_key(title)
+    }
+
+    # --------------------------------------------------------
+    # Validate sources and facts.
+    # --------------------------------------------------------
 
     for n, e in enumerate(evidence, 1):
 
@@ -195,379 +436,426 @@ def news(d, rows):
         host = x["host"]
 
         check(
-            host not in hosts,
-            "Duplicate publisher."
-        )
 
-        check(
-            base.direct(x["link"], host),
-            "Invalid publisher URL."
+            host not in hosts
+            and base.direct(x["link"], host),
+
+            "Duplicate publisher or invalid URL."
+
         )
 
         quote = " ".join(e["excerpt"].split())
 
         check(
+
             25 <= len(quote) <= 250
             and quote in clean(x["summary"]),
-            "Evidence excerpt missing or incomplete."
+
+            "Source excerpt missing or incomplete."
+
         )
 
-        fact = base.text(e["fact"], 350)
+        fact = text(e["fact"], 350)
 
         check(
+
             numbers(fact) <= numbers(quote),
-            "Unsupported numerical value."
+
+            "Unsupported number in fact."
+
         )
 
         publisher = base.FEEDS[host][0]
-
-        # Automatically provide source attribution.
 
         if publisher.casefold() not in fact.casefold():
 
             fact = f"{publisher} — {fact}"
 
-        facts.append(
-            f"• {fact} [{n}]"
-        )
+        facts.append(f"• {fact} [{n}]")
 
-        links.append(
+        source_title = text(x["title"], 300)
+
+        if len(source_title) > 180:
+
+            source_title = (
+                source_title[:177].rstrip() + "…"
+            )
+
+        refs.append(
+
             f"[{n}] {publisher} — "
-            f"{base.text(x['title'], 300)}\n"
-            f"{x['link']}"
+            f"{source_title}\n{x['link']}"
+
         )
 
         notes.append(
+
             f"[{n}] {publisher} | "
             f"{x['published']}\n{quote}"
+
+        )
+
+        check(
+
+            base.bot.title_key(title)
+            != base.bot.title_key(x["title"]),
+
+            "Copied source headline."
+
         )
 
         hosts.add(host)
 
         keys.update([
-            base.bot.link_key(x["link"]),
+
+            key(x["link"]),
+
             base.bot.title_key(x["title"])
+
         ])
 
-        check(
-            base.bot.title_key(d["headline"])
-            != base.bot.title_key(x["title"]),
-            "Headline repeats source."
+    # --------------------------------------------------------
+    # Validate original editorial sections.
+    # --------------------------------------------------------
+
+    opening = text(d["opening"], 450)
+
+    analysis = [
+
+        (
+            text(s["heading"], 65),
+            text(s["body"], 700)
         )
 
-    h = base.heading
+        for s in sections
 
-    title = (
-        "What the source reports"
-        if len(facts) == 1
-        else "What the sources report"
+    ]
+
+    example = text(d["example"], 550)
+
+    action = text(d["action"], 350)
+
+    visual_title = text(
+        d["visual_title"],
+        95
     )
 
-    post = "\n\n".join([
-        h(base.text(d["headline"], 120)),
+    cards = d["cards"]
 
-        base.text(d["opening"]),
+    check(
+        len(cards) == 3,
+        "Exactly three visual cards required."
+    )
 
-        h(title) + "\n" + "\n\n".join(facts),
+    visual = [
 
-        h("Our perspective")
+        (
+            text(c["label"], 55),
+            text(c["detail"], 145)
+        )
+
+        for c in cards
+
+    ]
+
+    check(
+
+        len({
+            x[0].casefold()
+            for x in analysis
+        }) == len(analysis),
+
+        "Repeated section heading."
+
+    )
+
+    prose = " ".join(
+
+        [
+            title,
+            opening,
+            example,
+            action,
+            visual_title
+        ]
+
+        + [
+            v
+            for pair in analysis + visual
+            for v in pair
+        ]
+
+    )
+
+    check(
+
+        not numbers(prose),
+
+        "Use numerical claims only in cited facts."
+
+    )
+
+    check(
+
+        not re.search(
+            r"https?://|www\.|t\.me/",
+            prose,
+            re.I
+        ),
+
+        "Unexpected link in editorial."
+
+    )
+
+    # --------------------------------------------------------
+    # Format the public LinkedIn post.
+    # --------------------------------------------------------
+
+    parts = [
+
+        h(title),
+
+        opening
+
+    ]
+
+    if status == "news":
+
+        parts.append(
+
+            h(
+
+                "What the sources report"
+                if len(facts) > 1
+                else "What the source reports"
+
+            )
+
+            + "\n"
+
+            + "\n\n".join(facts)
+
+        )
+
+        parts.append(
+            h("Our perspective")
+        )
+
+    else:
+
+        check(
+            bool(topic),
+            "No unused educational topic."
+        )
+
+        keys.add(
+            key("education:" + topic)
+        )
+
+    for heading, body in analysis:
+
+        parts.append(
+
+            h(heading)
+
+            + "\n"
+
+            + body
+
+        )
+
+    parts.extend([
+
+        h("Illustrative use case")
         + "\n"
-        + base.text(d["analysis"], 900),
+        + example,
 
-        h("A practical next step")
+        h("Practical next step")
         + "\n"
-        + base.text(d["action"]),
+        + action
 
-        "References in the first comment.",
-
-        "#AgenticAIAfrica #EnterpriseAI #AgenticAI",
     ])
 
+    if status == "news":
+
+        parts.append(
+            "References in the first comment."
+        )
+
+    parts.append(
+
+        "#AgenticAIAfrica "
+        "#EnterpriseAI "
+        "#AgenticAI "
+        "#AIEngineering"
+
+    )
+
+    post = "\n\n".join(parts)
+
+    words = len(
+
+        (
+
+            " ".join(
+
+                [opening, example, action]
+
+                + facts
+
+                + [
+                    body
+                    for _, body in analysis
+                ]
+
+            )
+
+        ).split()
+
+    )
+
+    check(
+        words >= 100,
+        "Editorial too thin for publication."
+    )
+
+    check(
+
+        len(post.encode("utf-16-le")) <= 5600,
+
+        "Editorial too long."
+
+    )
+
+    # --------------------------------------------------------
+    # Source comment and private verification notes.
+    # --------------------------------------------------------
+
     comment = (
+
         h("References")
         + "\n\n"
-        + "\n\n".join(links)
+        + "\n\n".join(refs)
+
+        if refs
+
+        else
+        "No source comment needed for this educational article."
+
     )
 
     review = (
-        "RSS-based editorial. Verify the full articles."
+
+        "RSS-based commentary. "
+        "Read the original articles before posting."
+
         + "\n\n"
         + "\n\n".join(notes)
+
+        if refs
+
+        else
+
+        "AI-generated educational article. "
+        "No current news claim or external citation.\n"
+
+        "Topic: " + topic
+
+        + "\nCheck technical accuracy before posting."
+
     )
 
-    return d, post, comment, review, keys
+    review += (
 
+        "\n\nImage description: "
 
-# ============================================================
-# EDUCATIONAL FALLBACK
-# ============================================================
+        + visual_title
 
-def guide(edition, seen, reason):
+        + ". "
 
-    h = base.heading
+        + " ".join(
 
-    for title, opening, points, action in GUIDES[edition]:
+            f"{label}. {detail}"
 
-        key = base.bot.link_key("guide:" + title)
+            for label, detail in visual
 
-        if key in seen:
-            continue
-
-        d = dict(
-            visual_title=title,
-            cards=[
-                dict(label=label, detail=detail)
-                for label, detail in points
-            ]
         )
 
-        post = "\n\n".join([
-
-            h(title),
-
-            opening,
-
-            h("A practical framework"),
-
-            "\n\n".join(
-                f"• {label} — {detail}"
-                for label, detail in points
-            ),
-
-            h("A practical next step")
-            + "\n"
-            + action,
-
-            "Illustrative educational guidance.",
-
-            "#AgenticAIAfrica #EnterpriseAI #AgenticAI",
-        ])
-
-        review = (
-            "Educational fallback. "
-            + reason
-            + "\nNo current news claims or external "
-              "article citations. Review before posting."
-        )
-
-        return (
-            d,
-            post,
-            "No source comment needed for this educational guide.",
-            review,
-            {key}
-        )
-
-    return None
-
-
-# ============================================================
-# BUILD AND VALIDATE EDITORIAL CONTENT
-# ============================================================
-
-def build(d, rows, edition, seen, path):
-
-    if d.get("status") == "ready":
-
-        try:
-
-            result = news(d, rows)
-
-            base.graphic(result[0], path)
-
-            return result
-
-        except ValueError as exc:
-
-            reason = "News validation withheld: " + str(exc)
-
-            print(reason)
-
-    else:
-
-        reason = "Insufficient suitable news evidence."
-
-        print(reason)
-
-    result = guide(edition, seen, reason)
-
-    if result:
-
-        base.graphic(result[0], path)
-
-        print("Using an original educational guide.")
-
-    return result
-
-
-# ============================================================
-# DUPLICATE HISTORY
-# ============================================================
-
-def load_history():
-
-    if base.HISTORY.exists():
-
-        return set(
-            json.loads(base.HISTORY.read_text())
-        )
-
-    return set()
-
-
-def remember(keys):
-
-    tmp = base.HISTORY.with_suffix(".tmp")
-
-    tmp.write_text(
-        json.dumps(
-            sorted(load_history() | keys)
-        )
     )
 
-    tmp.replace(base.HISTORY)
+    return post, comment, review, keys
 
 
 # ============================================================
-# SAVE PRIVATE LOCAL PREVIEW
+# 9. SAVE JSON SAFELY
 # ============================================================
 
-def save_preview(result, image, edition, slot):
+def save_json(path, data):
 
-    _, post, comment, review, keys = result
-
-    dest = DRAFTS / datetime.now(
-        ZoneInfo("Africa/Lagos")
-    ).strftime("%Y%m%d-%H%M%S-%f")
-
-    dest.mkdir(parents=True)
-
-    for name, content in [
-        ("post", post),
-        ("comment", comment),
-        ("review", review)
-    ]:
-
-        (dest / (name + ".txt")).write_text(
-            content,
-            encoding="utf-8"
-        )
-
-    (dest / "graphic.png").write_bytes(
-        image.read_bytes()
+    path.parent.mkdir(
+        exist_ok=True,
+        parents=True
     )
 
-    (dest / "meta.json").write_text(
+    temp = path.with_suffix(".tmp")
+
+    temp.write_text(
 
         json.dumps(
-            dict(
-                keys=sorted(keys),
-                slot=slot,
-                edition=edition
-            )
+            data,
+            ensure_ascii=False,
+            default=str
         ),
 
         encoding="utf-8"
+
     )
 
-    print("Preview saved in", dest)
+    temp.replace(path)
 
 
 # ============================================================
-# SEND EXISTING PREVIEW WITHOUT ANOTHER AI REQUEST
+# 10. CREATE PREVIEW OR DELIVER TO TELEGRAM
 # ============================================================
 
-def send_preview(value):
+def finish(packet, preview, seen):
 
-    folder = Path(value).resolve()
+    d = packet["draft"]
 
-    check(
-        folder.parent == DRAFTS.resolve(),
-        "Select a folder inside drafts."
-    )
+    rows = packet["rows"]
 
-    meta = json.loads(
-        (folder / "meta.json").read_text()
-    )
-
-    keys = set(meta["keys"]) | {meta["slot"]}
-
-    if keys & load_history():
+    if d["status"] == "skip":
 
         print(
-            "This preview or its source was already delivered."
+            "Editorial withheld. "
+            "No draft was delivered."
         )
 
         return
 
-    base.deliver(
+    post, comment, review, keys = compose(
 
-        *[
-            (folder / (name + ".txt")).read_text(
-                encoding="utf-8"
-            )
-            for name in ("post", "comment", "review")
-        ],
+        d,
 
-        folder / "graphic.png"
+        rows,
+
+        packet["topic"]
 
     )
 
-    remember(keys)
+    if keys & seen:
 
-    print(
-        "Private review delivered. "
-        "No OpenAI call. No LinkedIn publication."
-    )
-
-
-# ============================================================
-# OFFLINE TESTS
-# ============================================================
-
-def self_test():
-
-    a = "A fictional company tests an AI workflow with staff."
-
-    b = "A fictional supplier launches a tool for 100 teams."
-
-    rows = [
-
-        dict(
-            host=host,
-            title="Example " + str(i),
-            published="Test",
-            link="https://" + host + "/example/",
-            summary=s
+        print(
+            "Editorial topic, headline or source "
+            "already delivered."
         )
 
-        for i, (host, s) in enumerate(
+        return
 
-            zip(
-                ["disruptafrica.com", "techcrunch.com"],
-                [a, b]
-            )
-        )
-    ]
+    slot = key(
 
-    d = dict(
-
-        base.SAMPLE,
-
-        status="ready",
-
-        headline="Evaluate an AI workflow",
-
-        opening="Define the task.",
-
-        analysis="Use representative examples.",
-
-        action="Ask a reviewer to assess the results.",
-
-        evidence=[
-            dict(id=0, fact=a, excerpt=a),
-            dict(id=1, fact=b, excerpt=b)
-        ]
+        f"linkedin:{packet['date']}:"
+        f"{packet['edition']}"
 
     )
 
@@ -575,352 +863,61 @@ def self_test():
 
         image = Path(folder) / "graphic.png"
 
-        result = build(
-            d, rows, "friday", set(), image
-        )
+        base.graphic(d, image)
 
-        check(
-            "Disrupt Africa — " + a in result[1],
-            "Attribution failed."
-        )
+        if preview:
 
-        check(
-            "TechCrunch — " + b in result[1],
-            "Attribution failed."
-        )
+            dest = DRAFTS / datetime.now(
 
-        # Verify single-source editorial generation.
+                ZoneInfo("Africa/Lagos")
 
-        single = dict(
-            d,
-            evidence=d["evidence"][:1]
-        )
+            ).strftime(
+                "%Y%m%d-%H%M%S-%f"
+            )
 
-        check(
-            base.heading("What the source reports")
-            in news(single, rows)[1],
-            "Single source failed."
-        )
+            dest.mkdir(parents=True)
 
-        # Verify incomplete evidence removal.
+            for name, value in [
 
-        check(
-            clean(
-                a + " It accounted for 14 per cent of the [...]"
-            ) == a,
-            "Incomplete sentence retained."
-        )
+                ("post", post),
 
-        # Verify unsupported number rejection.
+                ("comment", comment),
 
-        invalid = dict(
+                ("review", review)
 
-            d,
+            ]:
 
-            evidence=[
+                (dest / (name + ".txt")).write_text(
+
+                    value,
+
+                    encoding="utf-8"
+
+                )
+
+            (dest / "graphic.png").write_bytes(
+
+                image.read_bytes()
+
+            )
+
+            save_json(
+
+                dest / "meta.json",
+
                 dict(
-                    id=1,
-                    fact="999 teams.",
-                    excerpt=b
-                )
-            ]
-        )
-
-        try:
-
-            news(invalid, rows)
-
-        except ValueError:
-
-            pass
-
-        else:
-
-            raise ValueError(
-                "Unsupported number accepted."
-            )
-
-        # Test educational guide generation and duplicates.
-
-        for edition in GUIDES:
-
-            seen = set()
-
-            for _ in GUIDES[edition]:
-
-                result = build(
-                    dict(status="skip"),
-                    [],
-                    edition,
-                    seen,
-                    image
+                    keys=sorted(keys),
+                    slot=slot,
+                    edition=packet["edition"]
                 )
 
-                check(
-                    result is not None
-                    and image.is_file(),
-                    "Guide failed."
-                )
-
-                seen.update(result[4])
-
-            check(
-                guide(edition, seen, "Test") is None,
-                "Guide repeated."
             )
 
-    print(
-        "Offline tests passed. "
-        "No OpenAI or Telegram call."
-    )
-
-
-# ============================================================
-# MAIN APPLICATION
-# ============================================================
-
-async def main():
-
-    p = argparse.ArgumentParser()
-
-    modes = p.add_mutually_exclusive_group()
-
-    for name in (
-        "preview",
-        "replay",
-        "self-test",
-        "test",
-        "discover",
-        "check-links",
-        "evidence"
-    ):
-
-        modes.add_argument(
-            "--" + name,
-            action="store_true"
-        )
-
-    modes.add_argument("--send-preview")
-
-    p.add_argument(
-        "--edition",
-        choices=["auto", "monday", "friday"],
-        default="auto"
-    )
-
-    args = p.parse_args()
-
-    # Offline tests.
-
-    if args.self_test:
-
-        self_test()
-
-        return
-
-    # Existing Telegram connection tools.
-
-    if args.test or args.discover:
-
-        await base.main()
-
-        return
-
-    # Deliver an already-generated preview.
-
-    if args.send_preview:
-
-        send_preview(args.send_preview)
-
-        return
-
-    # Free source and URL checks.
-
-    if args.evidence or args.check_links:
-
-        for x in collect(set()):
-
-            ok = base.reachable(
-                x["link"],
-                x["host"]
-            )
-
-            print(
-                "OK" if ok else "BLOCKED",
-                x["source"],
-                x["link"]
-            )
-
-            if ok and args.evidence:
-
-                print(x["summary"])
-
-        print("No OpenAI call.")
-
-        return
-
-    # Nigeria business timezone.
-
-    now = datetime.now(
-        ZoneInfo("Africa/Lagos")
-    )
-
-    edition = args.edition
-
-    if edition == "auto":
-
-        edition = (
-            "monday"
-            if now.weekday() == 0
-            else "friday"
-        )
-
-    seen = load_history()
-
-    # Replay a previous AI response without additional cost.
-
-    if args.replay:
-
-        check(
-            CACHE.is_file(),
-            "No saved AI preview response."
-        )
-
-        packet = json.loads(
-            CACHE.read_text(encoding="utf-8")
-        )
-
-        print(
-            "Replaying preview saved:",
-            packet["saved_at"]
-        )
-
-        d = packet["draft"]
-
-        rows = packet["rows"]
-
-        edition = packet["edition"]
-
-        print("No OpenAI call.")
-
-    else:
-
-        slot = base.bot.link_key(
-            f"linkedin:{now.date()}:{edition}"
-        )
-
-        if not args.preview and slot in seen:
-
-            print("Already delivered today.")
-
-            return
-
-        rows = [
-
-            x
-
-            for x in collect(
-                set()
-                if args.preview
-                else seen.copy()
-            )
-
-            if base.reachable(
-                x["link"],
-                x["host"]
-            )
-        ]
-
-        # Call OpenAI only when source evidence is available.
-
-        d = (
-            await base.generate(rows, edition)
-            if rows
-            else dict(status="skip")
-        )
-
-        if args.preview:
-
-            DRAFTS.mkdir(exist_ok=True)
-
-            tmp = CACHE.with_suffix(".tmp")
-
-            tmp.write_text(
-
-                json.dumps(
-
-                    dict(
-                        saved_at=now.isoformat(),
-                        edition=edition,
-                        rows=rows,
-                        draft=d
-                    ),
-
-                    ensure_ascii=False,
-
-                    default=str
-
-                ),
-
-                encoding="utf-8"
-
-            )
-
-            tmp.replace(CACHE)
-
-            print("Preview response saved locally.")
-
-    slot = base.bot.link_key(
-        f"linkedin:{now.date()}:{edition}"
-    )
-
-    # Build final editorial and visual.
-
-    with tempfile.TemporaryDirectory() as folder:
-
-        image = Path(folder) / "graphic.png"
-
-        result = build(
-            d,
-            rows,
-            edition,
-            seen,
-            image
-        )
-
-        if result is None:
-
-            print(
-                "No suitable draft or unused educational "
-                "guide. Nothing sent."
-            )
-
-            return
-
-        # Local preview mode.
-
-        if args.preview or args.replay:
-
-            save_preview(
-                result,
-                image,
-                edition,
-                slot
-            )
+            print("Preview saved in", dest)
 
             print("Nothing sent or published.")
 
-        # Private Telegram delivery mode.
-
         else:
-
-            _, post, comment, review, keys = result
-
-            if keys & seen:
-
-                print("Content already delivered.")
-
-                return
 
             base.deliver(
                 post,
@@ -933,12 +930,532 @@ async def main():
 
             print(
                 "Private review delivered. "
-                "Nothing published on LinkedIn."
+                "No LinkedIn publication."
             )
 
 
 # ============================================================
-# APPLICATION ENTRY POINT
+# 11. DELIVER A SAVED PREVIEW WITHOUT OPENAI
+# ============================================================
+
+def send_preview(value):
+
+    folder = Path(value).resolve()
+
+    check(
+
+        folder.parent == DRAFTS.resolve(),
+
+        "Select a folder inside drafts."
+
+    )
+
+    meta = json.loads(
+
+        (folder / "meta.json").read_text(
+            encoding="utf-8"
+        )
+
+    )
+
+    keys = set(meta["keys"])
+
+    if keys & history():
+
+        print(
+            "This content or source was already delivered."
+        )
+
+        return
+
+    base.deliver(
+
+        *[
+
+            (folder / (n + ".txt")).read_text(
+                encoding="utf-8"
+            )
+
+            for n in ("post", "comment", "review")
+
+        ],
+
+        folder / "graphic.png"
+
+    )
+
+    remember(keys | {meta["slot"]})
+
+    print(
+
+        "Private review delivered. "
+
+        "No OpenAI call. "
+
+        "No LinkedIn publication."
+
+    )
+
+
+# ============================================================
+# 12. OFFLINE TESTING
+# ============================================================
+
+def self_test():
+
+    d = dict(
+
+        status="education",
+
+        headline="Evaluating an enterprise AI pilot",
+
+        opening=(
+            "A team considering automation should first "
+            "define its current workflow and the decision "
+            "the pilot is intended to support."
+        ),
+
+        evidence=[],
+
+        sections=[
+
+            dict(
+
+                heading="Set a baseline",
+
+                body=(
+                    "Document the effort involved in "
+                    "completing the task, how exceptions "
+                    "are resolved and which outcomes "
+                    "a reviewer considers acceptable."
+                )
+
+            ),
+
+            dict(
+
+                heading="Test representative cases",
+
+                body=(
+                    "Include routine examples and difficult "
+                    "inputs. Compare the proposed outputs "
+                    "with expectations and review errors "
+                    "before expanding the system."
+                )
+
+            ),
+
+        ],
+
+        example=(
+            "Consider a fictional accounts team testing "
+            "an assistant that extracts invoice fields. "
+            "A reviewer checks the outputs against sample "
+            "records before approving any workflow change."
+        ),
+
+        action=(
+            "Document the acceptance criteria and decide "
+            "who will review the pilot. Revisit the results "
+            "before connecting the assistant to operational "
+            "systems."
+        ),
+
+        visual_title="Evaluate an AI pilot",
+
+        cards=[
+
+            dict(
+                label="Baseline",
+                detail="Document the existing process."
+            ),
+
+            dict(
+                label="Test",
+                detail="Use representative fictional records."
+            ),
+
+            dict(
+                label="Review",
+                detail="Check quality before expanding."
+            ),
+
+        ],
+
+    )
+
+    topic = "Choosing a workflow for an AI pilot"
+
+    fixture = dict(
+
+        host="disruptafrica.com",
+
+        title="Offline example",
+
+        published="Test",
+
+        source="Disrupt Africa",
+
+        link="https://disruptafrica.com/example/",
+
+        summary=(
+            "A fictional team tested "
+            "an AI workflow with staff."
+        )
+
+    )
+
+    post, _, _, _ = compose(d, [], topic)
+
+    check(
+
+        "References in the first comment." not in post,
+
+        "Invented references."
+
+    )
+
+    news = dict(
+
+        d,
+
+        status="news",
+
+        evidence=[
+
+            dict(
+                id=0,
+                fact=fixture["summary"],
+                excerpt=fixture["summary"]
+            )
+
+        ]
+
+    )
+
+    check(
+
+        "Disrupt Africa"
+        in compose(news, [fixture], topic)[0],
+
+        "Attribution failed."
+
+    )
+
+    # Reject an unsupported numerical claim.
+
+    try:
+
+        invalid = dict(
+
+            news,
+
+            evidence=[
+
+                dict(
+                    id=0,
+                    fact="Tested with 999 staff.",
+                    excerpt=fixture["summary"]
+                )
+
+            ]
+
+        )
+
+        compose(invalid, [fixture], topic)
+
+    except ValueError:
+
+        pass
+
+    else:
+
+        raise ValueError(
+            "Unsupported number accepted."
+        )
+
+    check(
+
+        clean(
+
+            fixture["summary"]
+
+            + " It represented 14 per cent of the [...]"
+
+        )
+
+        == fixture["summary"],
+
+        "Truncated evidence retained."
+
+    )
+
+    with tempfile.TemporaryDirectory() as folder:
+
+        base.graphic(
+
+            d,
+
+            Path(folder) / "graphic.png"
+
+        )
+
+    print(
+        "Offline education, news, "
+        "evidence and graphic tests passed."
+    )
+
+    print("No OpenAI or Telegram call.")
+
+
+# ============================================================
+# 13. MAIN APPLICATION
+# ============================================================
+
+async def main():
+
+    p = argparse.ArgumentParser()
+
+    modes = p.add_mutually_exclusive_group()
+
+    for name in (
+
+        "preview",
+
+        "replay",
+
+        "self-test",
+
+        "test",
+
+        "discover",
+
+        "check-links",
+
+        "evidence"
+
+    ):
+
+        modes.add_argument(
+            "--" + name,
+            action="store_true"
+        )
+
+    modes.add_argument("--send-preview")
+
+    p.add_argument(
+
+        "--edition",
+
+        choices=["auto", "monday", "friday"],
+
+        default="auto"
+
+    )
+
+    p.add_argument(
+
+        "--education-only",
+
+        action="store_true"
+
+    )
+
+    args = p.parse_args()
+
+    if args.self_test:
+
+        self_test()
+
+        return
+
+    if args.test or args.discover:
+
+        await base.main()
+
+        return
+
+    if args.send_preview:
+
+        send_preview(args.send_preview)
+
+        return
+
+    if args.evidence or args.check_links:
+
+        for x in collect(set()):
+
+            ok = base.reachable(
+                x["link"],
+                x["host"]
+            )
+
+            print(
+
+                "OK" if ok else "BLOCKED",
+
+                x["link"]
+
+            )
+
+            if ok and args.evidence:
+
+                print(x["summary"])
+
+        return
+
+    seen = history()
+
+    # --------------------------------------------------------
+    # Replay an existing AI response without another request.
+    # --------------------------------------------------------
+
+    if args.replay:
+
+        check(
+            CACHE.is_file(),
+            "No saved response."
+        )
+
+        packet = json.loads(
+
+            CACHE.read_text(
+                encoding="utf-8"
+            )
+
+        )
+
+        check(
+
+            packet.get("version") == 6,
+
+            "Old preview. Generate a new v6 preview once."
+
+        )
+
+        print(
+            "Replaying saved response. No OpenAI request."
+        )
+
+        finish(packet, True, seen)
+
+        return
+
+    # --------------------------------------------------------
+    # Determine editorial edition and check duplicates.
+    # --------------------------------------------------------
+
+    now = datetime.now(
+        ZoneInfo("Africa/Lagos")
+    )
+
+    edition = args.edition
+
+    if edition == "auto":
+
+        edition = (
+
+            "monday"
+
+            if now.weekday() == 0
+
+            else "friday"
+
+        )
+
+    slot = key(
+        f"linkedin:{now.date()}:{edition}"
+    )
+
+    if not args.preview and slot in seen:
+
+        print("Already delivered today.")
+
+        return
+
+    topic = topic_for(
+        edition,
+        seen
+    )
+
+    # --------------------------------------------------------
+    # Gather validated source candidates.
+    # --------------------------------------------------------
+
+    rows = (
+
+        []
+
+        if args.education_only
+
+        else [
+
+            x
+
+            for x in collect(seen)
+
+            if base.reachable(
+                x["link"],
+                x["host"]
+            )
+
+        ]
+
+    )
+
+    if not rows and not topic:
+
+        print(
+            "No usable source or unused educational topic."
+        )
+
+        return
+
+    # --------------------------------------------------------
+    # One OpenAI call for either news or education.
+    # --------------------------------------------------------
+
+    draft = await generate(
+
+        rows,
+
+        edition,
+
+        topic
+
+    )
+
+    packet = dict(
+
+        version=6,
+
+        date=str(now.date()),
+
+        edition=edition,
+
+        model=MODEL,
+
+        topic=topic,
+
+        rows=rows,
+
+        draft=draft
+
+    )
+
+    save_json(CACHE, packet)
+
+    print("AI response saved locally.")
+
+    finish(
+        packet,
+        args.preview,
+        seen
+    )
+
+
+# ============================================================
+# 14. ENTRY POINT
 # ============================================================
 
 if __name__ == "__main__":
@@ -949,10 +1466,20 @@ if __name__ == "__main__":
 
     except Exception as exc:
 
-        print(
-            str(exc)
-            if type(exc) is ValueError
-            else type(exc).__name__
-        )
+        if type(exc) is ValueError:
+
+            print(str(exc))
+
+        else:
+
+            print(
+
+                "Workflow stopped:",
+
+                type(exc).__name__,
+
+                getattr(exc, "status_code", "")
+
+            )
 
         raise SystemExit(1) from None
