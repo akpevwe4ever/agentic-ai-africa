@@ -1,17 +1,17 @@
 .env
-.env.*
-!.env.example
+.env.local
 venv/
 .venv/
+drafts/
+linkedin_history.json
 __pycache__/
-*.py[cod]
+*.pyc
 *.session
-*.session-*
 *.log
 *.tmp
 *.bak
 .DS_Store
-.pytest_cache/
+venv-packages-local.txt
 
 # Private LinkedIn editorial files
 drafts/

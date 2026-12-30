@@ -1,5 +1,21 @@
 #!/usr/bin/env python3
-"""Agentic AI Africa: RSS intelligence and Telegram publishing."""
+"""
+Agentic AI Africa Intelligence
+
+AI-assisted RSS intelligence, opportunity monitoring
+and Telegram publishing.
+
+Features:
+- Strict 72-hour publication freshness
+- AI relevance filtering
+- Persistent duplicate detection
+- Tracking URL normalisation
+- Cross-publisher headline fingerprinting
+- Syndicated summary fingerprinting
+- Structured OpenAI outputs
+- Optional human editorial review
+- Automated Telegram delivery
+"""
 
 import argparse
 import asyncio
@@ -19,7 +35,12 @@ from html import escape, unescape
 from itertools import zip_longest
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qsl,
+    urlencode,
+    urlsplit,
+    urlunsplit,
+)
 from urllib.request import (
     HTTPSHandler,
     HTTPRedirectHandler,
@@ -56,14 +77,25 @@ HISTORY_FILE = BASE_DIR / "processed_links.txt"
 OPENAI_MODEL = os.getenv("openai_model") or "gpt-4o-mini"
 
 CHECK_INTERVAL = 30 * 60
-MAX_ITEMS_PER_RUN = int(os.getenv("max_items_per_run") or "5")
+
+MAX_ITEMS_PER_RUN = int(
+    os.getenv("max_items_per_run") or "5"
+)
+
+# Strict publication freshness.
+MAX_ARTICLE_AGE_DAYS = 3
 
 ITEMS_PER_FEED = 8
+MAX_SCANNED_ENTRIES = 50
+
 REQUEST_TIMEOUT = 20
 MAX_FEED_BYTES = 2 * 1024 * 1024
 
 SSL_CONTEXT = ssl.create_default_context()
-SSL_CONTEXT.load_verify_locations(cafile=certifi.where())
+
+SSL_CONTEXT.load_verify_locations(
+    cafile=certifi.where()
+)
 
 if not 1 <= MAX_ITEMS_PER_RUN <= 20:
     raise ValueError(
@@ -72,7 +104,7 @@ if not 1 <= MAX_ITEMS_PER_RUN <= 20:
 
 
 # =============================================================================
-# 2. CONTENT CATEGORIES AND STRUCTURED OUTPUT SCHEMA
+# 2. CONTENT CATEGORIES
 # =============================================================================
 
 CATEGORY_LABELS = {
@@ -110,16 +142,22 @@ UNKNOWN_LOCATION = (
     "check the original listing."
 )
 
+
 ANALYSIS_SCHEMA = {
     "type": "object",
     "properties": {
         "category": {
             "type": "string",
-            "enum": [*CATEGORY_LABELS, "reject"],
+            "enum": [
+                *CATEGORY_LABELS,
+                "reject",
+            ],
         },
         "bullets": {
             "type": "array",
-            "items": {"type": "string"},
+            "items": {
+                "type": "string",
+            },
         },
         "job_location": {
             "type": ["string", "null"],
@@ -143,146 +181,194 @@ ANALYSIS_SCHEMA = {
 # =============================================================================
 
 def google_news(query, country="US"):
-    return "https://news.google.com/rss/search?" + urlencode({
-        "q": query,
-        "hl": f"en-{country}",
-        "gl": country,
-        "ceid": f"{country}:en",
-    })
+    return (
+        "https://news.google.com/rss/search?"
+        + urlencode({
+            "q": query,
+            "hl": f"en-{country}",
+            "gl": country,
+            "ceid": f"{country}:en",
+        })
+    )
 
-
-# Format:
-# Topic name, maximum article age in days, list of RSS URLs.
 
 FEED_GROUPS = [
 
     # Nigeria and African AI ecosystem
-    ("Africa & Nigeria", 14, [
-        google_news(
-            '("AI" OR "artificial intelligence") '
-            '("Nigeria" OR "Africa") when:7d',
-            "NG",
-        ),
-        "https://techcabal.com/feed/",
-        "https://disruptafrica.com/feed/",
-    ]),
+    (
+        "Africa & Nigeria",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            google_news(
+                '("AI" OR "artificial intelligence") '
+                '("Nigeria" OR "Africa") when:3d',
+                "NG",
+            ),
+            "https://techcabal.com/feed/",
+            "https://disruptafrica.com/feed/",
+        ],
+    ),
 
-    # Agentic AI and enterprise implementation
-    ("Agentic & enterprise AI", 14, [
-        google_news(
-            '("agentic AI" OR "AI agents" OR "LLM engineering") '
-            'when:7d'
-        ),
-        google_news(
-            '("enterprise AI" OR "AI agents") '
-            '(deployment OR automation OR adoption) when:7d'
-        ),
-    ]),
+    # Agentic and enterprise AI
+    (
+        "Agentic & enterprise AI",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            google_news(
+                '("agentic AI" OR "AI agents" '
+                'OR "LLM engineering") when:3d'
+            ),
+            google_news(
+                '("enterprise AI" OR "AI agents") '
+                '(deployment OR automation OR adoption) when:3d'
+            ),
+        ],
+    ),
 
-    # Global industry, research and emerging trends
-    ("Industry & trends", 14, [
-        "https://techcrunch.com/category/artificial-intelligence/feed/",
-        "https://huggingface.co/blog/feed.xml",
-        google_news(
-            '("AI models" OR "AI research" OR "multimodal AI" '
-            'OR "AI trends") when:7d'
-        ),
-    ]),
+    # AI industry, models and research
+    (
+        "Industry & trends",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            "https://techcrunch.com/category/artificial-intelligence/feed/",
+            "https://huggingface.co/blog/feed.xml",
+            google_news(
+                '("AI models" OR "AI research" '
+                'OR "multimodal AI" OR "AI trends") when:3d'
+            ),
+        ],
+    ),
 
-    # Startups, funding, acquisitions and investments
-    ("Startups & funding", 14, [
-        google_news(
-            '("AI startup" OR "AI startups" OR "artificial intelligence") '
-            '(funding OR startups OR investment OR acquisition OR launch) '
-            '(Nigeria OR Africa) when:14d',
-            "NG",
-        ),
-        google_news(
-            '("AI startup" OR "enterprise AI") '
-            '(funding OR revenue OR acquisition OR expansion) when:7d'
-        ),
-    ]),
+    # Startups and business intelligence
+    (
+        "Startups & funding",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            google_news(
+                '("AI startup" OR "AI startups" '
+                'OR "artificial intelligence") '
+                '(funding OR startups OR investment '
+                'OR acquisition OR launch) '
+                '(Nigeria OR Africa) when:3d',
+                "NG",
+            ),
+            google_news(
+                '("AI startup" OR "enterprise AI") '
+                '(funding OR revenue OR acquisition '
+                'OR expansion) when:3d'
+            ),
+        ],
+    ),
 
-    # Courses, certifications, training and grants
-    ("Training & grants", 30, [
-        google_news(
-            '("AI course" OR "AI bootcamp" OR "AI certification" '
-            'OR "AI training") '
-            '(free OR scholarship OR certificate OR voucher) when:30d'
-        ),
-        google_news(
-            '("AI" OR "machine learning") '
-            '(fellowship OR grant OR accelerator OR hackathon OR training) '
-            '(Nigeria OR Africa) when:30d',
-            "NG",
-        ),
-        google_news(
-            '("AI" OR "Claude" OR "agentic AI") '
-            '(course OR training OR certificate) '
-            '(site:academy.openai.com OR site:academy.claude.com '
-            'OR site:academy.langchain.com OR site:deeplearning.ai '
-            'OR site:nitda.gov.ng) when:30d'
-        ),
-        google_news(
-            '(NITDA OR NCAIR OR 3MTT OR "African Union" OR "Smart Africa") '
-            '("digital skills" OR "AI" OR "technical training") '
-            '(training OR certification OR scholarship OR fellowship) '
-            'when:30d',
-            "NG",
-        ),
-    ]),
+    # Training and grants
+    (
+        "Training & grants",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            google_news(
+                '("AI course" OR "AI bootcamp" '
+                'OR "AI certification" OR "AI training") '
+                '(free OR scholarship OR certificate '
+                'OR voucher) when:3d'
+            ),
+            google_news(
+                '("AI" OR "machine learning") '
+                '(fellowship OR grant OR accelerator '
+                'OR hackathon OR training) '
+                '(Nigeria OR Africa) when:3d',
+                "NG",
+            ),
+            google_news(
+                '("AI" OR "Claude" OR "agentic AI") '
+                '(course OR training OR certificate) '
+                '(site:academy.openai.com '
+                'OR site:academy.claude.com '
+                'OR site:academy.langchain.com '
+                'OR site:deeplearning.ai '
+                'OR site:nitda.gov.ng) when:3d'
+            ),
+            google_news(
+                '(NITDA OR NCAIR OR 3MTT '
+                'OR "African Union" OR "Smart Africa") '
+                '("digital skills" OR "AI" '
+                'OR "technical training") '
+                '(training OR certification '
+                'OR scholarship OR fellowship) when:3d',
+                "NG",
+            ),
+        ],
+    ),
 
-    # AI jobs, remote roles and emerging engineering careers
-    ("AI jobs", 14, [
-        "https://weworkremotely.com/remote-jobs.rss",
-        google_news(
-            '("AI engineer" OR "machine learning" '
-            'OR "AI agent developer" OR "LLM engineer") '
-            '(remote OR jobs OR hiring) when:7d'
-        ),
-        google_news(
-            '("forward deployed engineer" OR "forward-deployed engineer" '
-            'OR "forward deployed AI engineer" OR "AI solutions engineer") '
-            '("AI" OR "LLM" OR "agentic") '
-            '(remote OR hiring OR jobs) when:14d'
-        ),
-        google_news(
-            '("AI" OR "machine learning" OR "data science") '
-            '(job OR hiring OR internship) '
-            '(Nigeria OR Africa) when:14d',
-            "NG",
-        ),
-    ]),
+    # Jobs and engineering careers
+    (
+        "AI jobs",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            "https://weworkremotely.com/remote-jobs.rss",
+            google_news(
+                '("AI engineer" OR "machine learning" '
+                'OR "AI agent developer" OR "LLM engineer") '
+                '(remote OR jobs OR hiring) when:3d'
+            ),
+            google_news(
+                '("forward deployed engineer" '
+                'OR "forward-deployed engineer" '
+                'OR "forward deployed AI engineer" '
+                'OR "AI solutions engineer") '
+                '("AI" OR "LLM" OR "agentic") '
+                '(remote OR hiring OR jobs) when:3d'
+            ),
+            google_news(
+                '("AI" OR "machine learning" '
+                'OR "data science") '
+                '(job OR hiring OR internship) '
+                '(Nigeria OR Africa) when:3d',
+                "NG",
+            ),
+        ],
+    ),
 
-    # Government, governance and commercial opportunities
-    ("Government, governance & contracts", 30, [
-        google_news(
-            '("AI" OR "artificial intelligence") '
-            '(regulation OR governance OR strategy OR security) when:14d'
-        ),
-        google_news(
-            '("AI" OR "artificial intelligence") '
-            '(government OR procurement OR tender '
-            'OR "implementation partner" OR "request for proposal" '
-            'OR "expression of interest") '
-            '(Nigeria OR Africa) when:30d',
-            "NG",
-        ),
-        google_news(
-            '("AI" OR "artificial intelligence") '
-            '(site:nitda.gov.ng OR site:au.int '
-            'OR site:bpp.gov.ng OR site:ndpc.gov.ng) when:30d',
-            "NG",
-        ),
-    ]),
+    # Government, regulation and procurement
+    (
+        "Government, governance & contracts",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            google_news(
+                '("AI" OR "artificial intelligence") '
+                '(regulation OR governance OR strategy '
+                'OR security) when:3d'
+            ),
+            google_news(
+                '("AI" OR "artificial intelligence") '
+                '(government OR procurement OR tender '
+                'OR "implementation partner" '
+                'OR "request for proposal" '
+                'OR "expression of interest") '
+                '(Nigeria OR Africa) when:3d',
+                "NG",
+            ),
+            google_news(
+                '("AI" OR "artificial intelligence") '
+                '(site:nitda.gov.ng OR site:au.int '
+                'OR site:bpp.gov.ng '
+                'OR site:ndpc.gov.ng) when:3d',
+                "NG",
+            ),
+        ],
+    ),
 
-    # AI creator tools
-    ("Creator tools", 14, [
-        google_news(
-            '("AI video" OR "AI image generation" '
-            'OR "AI voice" OR "AI content creation") when:7d'
-        ),
-    ]),
+    # Creator tools
+    (
+        "Creator tools",
+        MAX_ARTICLE_AGE_DAYS,
+        [
+            google_news(
+                '("AI video" OR "AI image generation" '
+                'OR "AI voice" OR "AI content creation") '
+                'when:3d'
+            ),
+        ],
+    ),
 ]
 
 
@@ -290,12 +376,9 @@ FEED_GROUPS = [
 # 4. KEYWORD FILTERING
 # =============================================================================
 
-# General funding, jobs, contracts and training keywords must not
-# independently qualify unrelated stories.
-
 RELEVANT_KW = [
 
-    # CORE AI AND MACHINE LEARNING
+    # Core AI and machine learning
     "ai",
     "artificial intelligence",
     "generative ai",
@@ -316,7 +399,7 @@ RELEVANT_KW = [
     "multimodal ai",
     "ai-powered",
 
-    # AGENTIC AI AND ENGINEERING
+    # Agentic AI and engineering
     "agentic",
     "agentic ai",
     "agentic systems",
@@ -355,7 +438,7 @@ RELEVANT_KW = [
     "vector databases",
     "embeddings",
 
-    # AI MODELS, FRAMEWORKS AND DEVELOPMENT TOOLS
+    # Frameworks and model providers
     "langchain",
     "langgraph",
     "crewai",
@@ -377,7 +460,7 @@ RELEVANT_KW = [
     "semantic kernel",
     "pydanticai",
 
-    # ENTERPRISE AI AND EMERGING TRENDS
+    # Enterprise AI
     "enterprise ai",
     "enterprise agents",
     "ai adoption",
@@ -405,7 +488,7 @@ RELEVANT_KW = [
     "agentic workflows",
     "ai-native applications",
 
-    # AI STARTUPS, BUSINESS, FUNDING AND INVESTMENT
+    # AI startups and business intelligence
     "ai startup",
     "ai startups",
     "artificial intelligence startup",
@@ -425,7 +508,7 @@ RELEVANT_KW = [
     "ai partnership",
     "ai entrepreneurship",
 
-    # GOVERNMENT, POLICY, GOVERNANCE AND CONTRACTS
+    # Governance and government
     "ai governance",
     "ai regulation",
     "ai policy",
@@ -444,7 +527,7 @@ RELEVANT_KW = [
     "ai tender",
     "ai contract",
 
-    # AI JOBS AND EMERGING CAREERS
+    # Jobs and emerging engineering careers
     "ai engineer",
     "ai developer",
     "ai architect",
@@ -464,7 +547,7 @@ RELEVANT_KW = [
     "ai internship",
     "ai researcher",
 
-    # TRAINING, CERTIFICATIONS AND OPPORTUNITIES
+    # Training and professional development
     "free ai course",
     "ai course",
     "ai certification",
@@ -482,7 +565,7 @@ RELEVANT_KW = [
     "ai skills",
     "ai capacity building",
 
-    # AFRICAN AND NIGERIAN AI ECOSYSTEM
+    # Africa and Nigeria
     "nigerian ai",
     "african ai",
     "ai in africa",
@@ -490,7 +573,7 @@ RELEVANT_KW = [
     "africa ai",
     "nigeria ai",
 
-    # AI CONTENT CREATION AND CREATOR TOOLS
+    # Creator tools
     "ai content creation",
     "ai video",
     "ai image",
@@ -511,10 +594,6 @@ RELEVANT_KW = [
     "synthetic media",
 ]
 
-
-# General business and opportunity keywords.
-# These require relevant institutional and technical context
-# when no direct AI-specific keyword is present.
 
 CONTEXT_KW = [
     "venture capital",
@@ -557,8 +636,6 @@ CONTEXT_KW = [
 ]
 
 
-# Priority Nigerian and African institutions.
-
 INSTITUTION_KW = [
     "nitda",
     "ncair",
@@ -572,8 +649,6 @@ INSTITUTION_KW = [
     "african development bank",
 ]
 
-
-# Additional technology context.
 
 TECH_CONTEXT_KW = [
     "digital skills",
@@ -591,8 +666,6 @@ TECH_CONTEXT_KW = [
 ]
 
 
-# Unwanted content.
-
 SKIP_KW = [
     "crypto",
     "cryptocurrency",
@@ -606,12 +679,18 @@ SKIP_KW = [
 
 
 # =============================================================================
-# 5. TEXT CLEANING, KEYWORDS AND LINK VALIDATION
+# 5. CONTENT AND URL VALIDATION
 # =============================================================================
 
 def clean_text(value):
     value = unescape(str(value or ""))
-    value = re.sub(r"<[^>]+>", " ", value)
+
+    value = re.sub(
+        r"<[^>]+>",
+        " ",
+        value,
+    )
+
     return " ".join(value.split())
 
 
@@ -645,6 +724,7 @@ def valid_link(link):
 
 
 def matches_keyword(text, words):
+
     return any(
         re.search(
             r"(?<!\w)" + re.escape(word) + r"(?!\w)",
@@ -656,7 +736,6 @@ def matches_keyword(text, words):
 
 
 def is_relevant(text):
-    """Select AI content and relevant institutional opportunities."""
 
     if matches_keyword(text, RELEVANT_KW):
         return True
@@ -669,21 +748,69 @@ def is_relevant(text):
 
 
 # =============================================================================
-# 6. PERSISTENT DUPLICATE DETECTION
+# 6. ADVANCED PERSISTENT DUPLICATE DETECTION
 # =============================================================================
 
+TRACKING_PARAMS = {
+    "fbclid",
+    "gclid",
+    "dclid",
+    "msclkid",
+    "mc_cid",
+    "mc_eid",
+    "igshid",
+    "_hsenc",
+    "_hsmi",
+    "yclid",
+    "gbraid",
+    "wbraid",
+}
+
+
+STOP_WORDS = {
+    "a", "an", "the", "of", "to",
+    "for", "in", "on", "at", "by",
+    "with", "and", "as", "from",
+    "its", "is", "are",
+}
+
+
+EDITORIAL_FILLER = {
+    "new",
+    "latest",
+    "officially",
+    "today",
+    "just",
+}
+
+
+VERB_VARIANTS = {
+    "launches": "launch",
+    "launched": "launch",
+    "launching": "launch",
+    "unveils": "launch",
+    "unveiled": "launch",
+    "releases": "launch",
+    "released": "launch",
+    "announces": "announce",
+    "announced": "announce",
+    "raises": "raise",
+    "raised": "raise",
+}
+
+
 def link_key(value):
+    """Generate a SHA-256 identifier."""
+
     return hashlib.sha256(
         value.encode("utf-8")
     ).hexdigest()
 
 
-def canonical_key(link):
+def legacy_canonical_key(link):
+    """Preserve compatibility with previously stored hashes."""
 
     parsed = urlsplit(link)
-
-    # Preserve query parameters because they can identify
-    # different articles. Remove only the fragment.
 
     return link_key(
         urlunsplit((
@@ -696,21 +823,164 @@ def canonical_key(link):
     )
 
 
+def canonical_key(link):
+    """
+    Remove known marketing tracking parameters.
+
+    Retain article IDs and meaningful query parameters
+    to avoid suppressing distinct articles.
+    """
+
+    parsed = urlsplit(link)
+
+    pairs = [
+        (key, value)
+        for key, value in parse_qsl(
+            parsed.query,
+            keep_blank_values=True,
+        )
+        if not key.casefold().startswith("utm_")
+        and key.casefold() not in TRACKING_PARAMS
+    ]
+
+    # Preserve repeated parameter value ordering.
+    if len({key for key, _ in pairs}) == len(pairs):
+        pairs.sort()
+
+    host = parsed.netloc.lower()
+
+    if host.endswith(":443"):
+        host = host[:-4]
+
+    return link_key(
+        urlunsplit((
+            parsed.scheme.lower(),
+            host,
+            parsed.path or "/",
+            urlencode(pairs, doseq=True),
+            "",
+        ))
+    )
+
+
 def title_key(title):
+    """Exact normalised headline fingerprint."""
 
     name = unicodedata.normalize(
         "NFKC",
         title,
     ).casefold()
 
-    normalized = " ".join(
+    normalised = " ".join(
         re.findall(r"\w+", name)
     )
 
-    return link_key("title:" + normalized)
+    return link_key(
+        "title:" + normalised
+    )
+
+
+def story_words(text):
+    """
+    Conservatively normalise headline wording.
+
+    Retain substantive words, names, numbers,
+    qualifications and negations.
+    """
+
+    words = re.findall(
+        r"\w+",
+        unicodedata.normalize(
+            "NFKC",
+            text,
+        ).casefold(),
+    )
+
+    return sorted(
+        VERB_VARIANTS.get(word, word)
+        for word in words
+        if word not in STOP_WORDS
+        and word not in EDITORIAL_FILLER
+    )
+
+
+def delivery_keys(item):
+    """
+    Generate fingerprints for successfully delivered stories.
+
+    Identical normalised titles, substantially equivalent
+    keyword-based headlines and identical long syndicated
+    summaries can identify repeated stories.
+    """
+
+    keys = {
+        title_key(item["title"])
+    }
+
+    words = story_words(
+        item["title"]
+    )
+
+    # Avoid fuzzy matching on short generic headlines.
+    if len(words) >= 6 and len(set(words)) >= 5:
+
+        keys.add(
+            link_key(
+                "story-v2:" + " ".join(words)
+            )
+        )
+
+    summary = clean_text(
+        item.get("summary", "")
+    )
+
+    summary_words = re.findall(
+        r"\w+",
+        unicodedata.normalize(
+            "NFKC",
+            summary,
+        ).casefold(),
+    )
+
+    # Avoid matching short or generic RSS descriptions.
+    if (
+        len(summary_words) >= 24
+        and len(set(summary_words)) >= 15
+    ):
+
+        keys.add(
+            link_key(
+                "summary-v2:"
+                + " ".join(summary_words)
+            )
+        )
+
+    return keys
+
+
+def url_keys(item):
+
+    link = item["link"]
+
+    return {
+        link_key(link),
+        legacy_canonical_key(link),
+        canonical_key(link),
+    }
+
+
+def item_keys(item):
+
+    return url_keys(item) | delivery_keys(item)
 
 
 def load_processed_links(migrate=True):
+    """
+    Read persistent processing history.
+
+    Retain all existing identifiers and migrate
+    older raw URL history when required.
+    """
 
     if not HISTORY_FILE.exists():
         return set()
@@ -720,20 +990,32 @@ def load_processed_links(migrate=True):
     ).splitlines()
 
     keys = {
-        line if re.fullmatch(r"[0-9a-f]{64}", line)
+        line
+        if re.fullmatch(r"[0-9a-f]{64}", line)
         else link_key(line)
-        for line in (s.strip() for s in lines)
+        for line in (
+            value.strip()
+            for value in lines
+        )
         if line
     }
 
     if migrate and any(
-        s.strip() and not re.fullmatch(r"[0-9a-f]{64}", s.strip())
-        for s in lines
+        value.strip()
+        and not re.fullmatch(
+            r"[0-9a-f]{64}",
+            value.strip(),
+        )
+        for value in lines
     ):
+
         tmp = HISTORY_FILE.with_suffix(".tmp")
 
         tmp.write_text(
-            "".join(k + "\n" for k in sorted(keys)),
+            "".join(
+                key + "\n"
+                for key in sorted(keys)
+            ),
             encoding="utf-8",
         )
 
@@ -747,40 +1029,54 @@ def load_processed_links(migrate=True):
 
 
 def remember(item, processed, delivered=False):
+    """
+    Record successfully processed URLs.
 
-    keys = {
-        link_key(item["link"]),
-        canonical_key(item["link"]),
-    }
+    Cross-publisher story fingerprints are recorded
+    only after successful publication or review delivery.
+    """
+
+    keys = url_keys(item)
 
     if delivered:
-        keys.add(title_key(item["title"]))
+        keys |= delivery_keys(item)
 
     new = keys - processed
 
-    if new:
+    if not new:
+        return
 
-        with HISTORY_FILE.open("a", encoding="utf-8") as file:
+    merged = processed | new
 
-            file.write(
-                "".join(k + "\n" for k in sorted(new))
+    tmp = HISTORY_FILE.with_suffix(".tmp")
+
+    # Atomically replace processing history.
+    with tmp.open(
+        "w",
+        encoding="utf-8",
+    ) as file:
+
+        file.write(
+            "".join(
+                key + "\n"
+                for key in sorted(merged)
             )
+        )
 
-            file.flush()
-            os.fsync(file.fileno())
+        file.flush()
+        os.fsync(file.fileno())
 
-        processed.update(new)
+    tmp.replace(HISTORY_FILE)
+
+    processed.update(new)
 
 
 def already_seen(item, processed):
+    """Check existing URL, title and story fingerprints."""
 
-    keys = {
-        link_key(item["link"]),
-        canonical_key(item["link"]),
-        title_key(item["title"]),
-    }
-
-    return bool(keys & processed)
+    return bool(
+        item_keys(item) & processed
+    )
 
 
 # =============================================================================
@@ -790,21 +1086,41 @@ def already_seen(item, processed):
 class SecureRedirect(HTTPRedirectHandler):
 
     def redirect_request(
-        self, req, fp, code, msg, headers, newurl
+        self,
+        req,
+        fp,
+        code,
+        msg,
+        headers,
+        newurl,
     ):
 
         if not valid_link(newurl):
-            raise ValueError("Unsafe RSS redirect")
+
+            raise ValueError(
+                "Unsafe RSS redirect"
+            )
 
         return super().redirect_request(
-            req, fp, code, msg, headers, newurl
+            req,
+            fp,
+            code,
+            msg,
+            headers,
+            newurl,
         )
 
 
 class NoRedirect(HTTPRedirectHandler):
 
     def redirect_request(
-        self, req, fp, code, msg, headers, newurl
+        self,
+        req,
+        fp,
+        code,
+        msg,
+        headers,
+        newurl,
     ):
 
         raise ValueError(
@@ -813,7 +1129,63 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 # =============================================================================
-# 8. RSS FETCHING
+# 8. STRICT ARTICLE FRESHNESS
+# =============================================================================
+
+def fresh_publication(entry, max_age, now=None):
+    """
+    Require an explicit original RSS publication date.
+
+    Reject:
+    - Missing publication dates
+    - Updated-only dates
+    - Future publication dates
+    - Articles older than the maximum allowed age
+    """
+
+    date = entry.get("published_parsed")
+
+    if not date:
+        return None
+
+    try:
+
+        stamp = timegm(date)
+
+    except (
+        TypeError,
+        ValueError,
+        OverflowError,
+    ):
+
+        return None
+
+    now = time.time() if now is None else now
+
+    age = now - stamp
+
+    allowed_age = (
+        min(
+            max_age,
+            MAX_ARTICLE_AGE_DAYS,
+        )
+        * 86400
+    )
+
+    if not 0 <= age <= allowed_age:
+        return None
+
+    return (
+        stamp,
+        time.strftime(
+            "%Y-%m-%d",
+            date,
+        ),
+    )
+
+
+# =============================================================================
+# 9. RSS FETCHING
 # =============================================================================
 
 def read_feed(url, max_age):
@@ -837,9 +1209,12 @@ def read_feed(url, max_age):
             timeout=REQUEST_TIMEOUT,
         ) as response:
 
-            raw = response.read(MAX_FEED_BYTES + 1)
+            raw = response.read(
+                MAX_FEED_BYTES + 1
+            )
 
         if len(raw) > MAX_FEED_BYTES:
+
             raise ValueError(
                 "RSS response exceeds size limit"
             )
@@ -857,9 +1232,13 @@ def read_feed(url, max_age):
 
         items = []
 
-        for entry in feed.entries[:ITEMS_PER_FEED]:
+        now = time.time()
 
-            title = clean_text(entry.get("title"))
+        for entry in feed.entries[:MAX_SCANNED_ENTRIES]:
+
+            title = clean_text(
+                entry.get("title")
+            )
 
             summary = clean_text(
                 entry.get("summary")
@@ -881,30 +1260,16 @@ def read_feed(url, max_age):
             if not is_relevant(text):
                 continue
 
-            # Reject reliably dated stale content.
-            # Unknown dates are not invented.
-
-            date = (
-                entry.get("published_parsed")
-                or entry.get("updated_parsed")
+            publication = fresh_publication(
+                entry,
+                max_age,
+                now,
             )
 
-            published = None
+            if publication is None:
+                continue
 
-            if date:
-
-                stamp = timegm(date)
-
-                if (
-                    time.time() - stamp > max_age * 86400
-                    or stamp > time.time() + 86400
-                ):
-                    continue
-
-                published = time.strftime(
-                    "%Y-%m-%d",
-                    date,
-                )
+            stamp, published = publication
 
             source = clean_text(
                 (entry.get("source") or {}).get("title")
@@ -917,7 +1282,10 @@ def read_feed(url, max_age):
             if title.casefold().endswith(
                 suffix.casefold()
             ):
-                title = title[:-len(suffix)].strip()
+
+                title = title[
+                    :-len(suffix)
+                ].strip()
 
             if title:
 
@@ -927,7 +1295,19 @@ def read_feed(url, max_age):
                     "summary": summary[:1400],
                     "link": link,
                     "published": published,
+                    "_published_ts": stamp,
                 })
+
+        # Select the newest eligible articles.
+        items.sort(
+            key=lambda item: item["_published_ts"],
+            reverse=True,
+        )
+
+        items = items[:ITEMS_PER_FEED]
+
+        for item in items:
+            item.pop("_published_ts", None)
 
         logging.info(
             "RSS loaded: %s (%d eligible entries)",
@@ -981,9 +1361,9 @@ def interleave(batches):
 def fetch_new_items(processed):
 
     # Rotate topic priorities every half-hour.
-    # This helps prevent one topic from dominating.
-
-    slot = int(time.time() // CHECK_INTERVAL)
+    slot = int(
+        time.time() // CHECK_INTERVAL
+    )
 
     offset = slot % len(FEED_GROUPS)
 
@@ -997,7 +1377,9 @@ def fetch_new_items(processed):
     loaded = 0
     total = 0
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(
+        max_workers=6
+    ) as pool:
 
         all_futures = []
 
@@ -1010,11 +1392,17 @@ def fetch_new_items(processed):
             total += len(urls)
 
             futures = [
-                pool.submit(read_feed, url, max_age)
+                pool.submit(
+                    read_feed,
+                    url,
+                    max_age,
+                )
                 for url in urls
             ]
 
-            all_futures.append((name, futures))
+            all_futures.append(
+                (name, futures)
+            )
 
         for name, futures in all_futures:
 
@@ -1036,6 +1424,7 @@ def fetch_new_items(processed):
             )
 
     seen = set(processed)
+
     items = []
 
     for item in interleave(group_batches):
@@ -1045,10 +1434,10 @@ def fetch_new_items(processed):
 
         items.append(item)
 
-        seen.update({
-            link_key(item["link"]),
-            canonical_key(item["link"]),
-        })
+        # Deduplicate URL variants during discovery.
+        seen.update(
+            url_keys(item)
+        )
 
     logging.info(
         "Loaded %d/%d feeds; %d new candidates.",
@@ -1068,14 +1457,15 @@ def fetch_new_items(processed):
 
 
 # =============================================================================
-# 9. OPENAI RESPONSE VALIDATION
+# 10. OPENAI RESPONSE VALIDATION
 # =============================================================================
 
 def validate_analysis(result):
 
     if (
         not isinstance(result, dict)
-        or set(result) != set(ANALYSIS_SCHEMA["required"])
+        or set(result)
+        != set(ANALYSIS_SCHEMA["required"])
     ):
 
         raise ValueError(
@@ -1088,7 +1478,10 @@ def validate_analysis(result):
     step = result["next_step"]
 
     if (
-        category not in [*CATEGORY_LABELS, "reject"]
+        category not in [
+            *CATEGORY_LABELS,
+            "reject",
+        ]
         or not isinstance(bullets, list)
     ):
 
@@ -1117,10 +1510,10 @@ def validate_analysis(result):
         )
 
     if any(
-        not isinstance(x, str)
-        or not x.strip()
-        or len(x) > 350
-        for x in bullets
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 350
+        for value in bullets
     ):
 
         raise ValueError(
@@ -1157,20 +1550,19 @@ def validate_analysis(result):
                 "Invalid next_step."
             )
 
-    # Prevent model-generated text from adding external links.
-
     fields = bullets + [
-        x for x in (location, step)
-        if x is not None
+        value
+        for value in (location, step)
+        if value is not None
     ]
 
     if any(
         re.search(
             r"https?://|www\.|t\.me/",
-            x,
+            value,
             re.I,
         )
-        for x in fields
+        for value in fields
     ):
 
         raise ValueError(
@@ -1181,7 +1573,7 @@ def validate_analysis(result):
 
 
 # =============================================================================
-# 10. OPENAI INTELLIGENCE ANALYSIS
+# 11. OPENAI INTELLIGENCE ANALYSIS
 # =============================================================================
 
 async def analyze_with_ai(item, client, prompt):
@@ -1234,6 +1626,7 @@ async def analyze_with_ai(item, client, prompt):
             )
 
         choice = response.choices[0]
+
         message = choice.message
 
         if (
@@ -1246,7 +1639,9 @@ async def analyze_with_ai(item, client, prompt):
                 "Incomplete or refused AI response."
             )
 
-        result = json.loads(message.content)
+        result = json.loads(
+            message.content
+        )
 
         return validate_analysis(result)
 
@@ -1259,13 +1654,14 @@ async def analyze_with_ai(item, client, prompt):
         )
 
         raise RuntimeError(
-            f"OpenAI response failed validation or request: "
-            f"{type(exc).__name__}, HTTP={status}. Cycle stopped."
+            "OpenAI response failed validation or request: "
+            f"{type(exc).__name__}, HTTP={status}. "
+            "Cycle stopped."
         ) from None
 
 
 # =============================================================================
-# 11. TELEGRAM MESSAGE FORMATTING
+# 12. TELEGRAM MESSAGE FORMATTING
 # =============================================================================
 
 def format_message(item, analysis, review=False):
@@ -1301,11 +1697,9 @@ def format_message(item, analysis, review=False):
     lines.append("")
 
     lines.extend(
-        "• " + escape(x.strip())
-        for x in analysis["bullets"]
+        "• " + escape(value.strip())
+        for value in analysis["bullets"]
     )
-
-    # Africa & Remote Check appears ONLY for job posts.
 
     if category == "job":
 
@@ -1324,8 +1718,11 @@ def format_message(item, analysis, review=False):
         ])
 
     if category in ACTION_CATEGORIES:
+
         label = "Read / Apply Here"
+
     else:
+
         label = "Read Full Story"
 
     safe_link = escape(
@@ -1345,7 +1742,7 @@ def format_message(item, analysis, review=False):
 
 
 # =============================================================================
-# 12. TELEGRAM BOT API AND ERROR HANDLING
+# 13. TELEGRAM BOT API
 # =============================================================================
 
 def telegram_request(token, method, payload=None):
@@ -1409,7 +1806,7 @@ def telegram_request(token, method, payload=None):
     except Exception as exc:
 
         raise RuntimeError(
-            f"Telegram connection failed: "
+            "Telegram connection failed: "
             f"{type(exc).__name__}"
         ) from None
 
@@ -1437,14 +1834,14 @@ async def send_to_telegram(token, channel, message):
             "text": message,
             "parse_mode": "HTML",
             "link_preview_options": {
-                "is_disabled": True
+                "is_disabled": True,
             },
         },
     )
 
 
 # =============================================================================
-# 13. SINGLE RSS PROCESSING CYCLE
+# 14. SINGLE RSS PROCESSING CYCLE
 # =============================================================================
 
 async def process_feeds(
@@ -1457,6 +1854,11 @@ async def process_feeds(
     stop,
     dry_run,
 ):
+
+    # Preview uses a temporary copy of processing history.
+    if dry_run:
+
+        processed = set(processed)
 
     items = await asyncio.to_thread(
         fetch_new_items,
@@ -1487,7 +1889,14 @@ async def process_feeds(
         if attempts >= limit:
             break
 
+        # Recheck history immediately before paying
+        # for another AI request.
         if already_seen(item, processed):
+
+            logging.info(
+                "Skipped previously delivered or processed story."
+            )
+
             continue
 
         attempts += 1
@@ -1518,7 +1927,8 @@ async def process_feeds(
 
         review = bool(
             review_channel
-            and analysis["category"] in REVIEW_CATEGORIES
+            and analysis["category"]
+            in REVIEW_CATEGORIES
         )
 
         message = format_message(
@@ -1530,8 +1940,13 @@ async def process_feeds(
         if dry_run:
 
             print(
-                "\n" + unescape(
-                    re.sub(r"<[^>]+>", "", message)
+                "\n"
+                + unescape(
+                    re.sub(
+                        r"<[^>]+>",
+                        "",
+                        message,
+                    )
                 )
             )
 
@@ -1540,10 +1955,13 @@ async def process_feeds(
                 item["link"],
             )
 
-            continue
+            # Prevent repeated stories within this preview
+            # without writing to the persistent ledger.
+            processed.update(
+                item_keys(item)
+            )
 
-        # Failed deliveries are not marked processed.
-        # The next execution may retry them.
+            continue
 
         destination = (
             review_channel
@@ -1557,6 +1975,8 @@ async def process_feeds(
             message,
         )
 
+        # Do not mark a delivery until Telegram
+        # confirms that the request succeeded.
         remember(
             item,
             processed,
@@ -1580,11 +2000,13 @@ async def process_feeds(
             )
 
         except asyncio.TimeoutError:
+
             pass
 
     logging.info(
         "Cycle completed: "
-        "analyzed=%d public=%d review=%d rejected=%d preview=%s",
+        "analyzed=%d public=%d review=%d "
+        "rejected=%d preview=%s",
         attempts,
         published,
         reviewed,
@@ -1594,20 +2016,30 @@ async def process_feeds(
 
 
 # =============================================================================
-# 14. TELEGRAM CHANNEL VALIDATION
+# 15. TELEGRAM CHANNEL VALIDATION
 # =============================================================================
 
 def channel_value(value):
 
-    value = (value or "").strip()
+    value = (
+        value or ""
+    ).strip()
 
     if not value:
         return None
 
-    if re.fullmatch(r"-?\d+", value):
+    if re.fullmatch(
+        r"-?\d+",
+        value,
+    ):
+
         return int(value)
 
-    if re.fullmatch(r"@[A-Za-z0-9_]{5,32}", value):
+    if re.fullmatch(
+        r"@[A-Za-z0-9_]{5,32}",
+        value,
+    ):
+
         return value
 
     raise ValueError(
@@ -1617,7 +2049,7 @@ def channel_value(value):
 
 
 # =============================================================================
-# 15. MAIN APPLICATION
+# 16. MAIN APPLICATION
 # =============================================================================
 
 async def main():
@@ -1655,7 +2087,6 @@ async def main():
     args = parser.parse_args()
 
     # RSS-only connectivity test.
-
     if args.feeds_only:
 
         processed = load_processed_links(
@@ -1675,8 +2106,7 @@ async def main():
 
         return
 
-    # Telegram environment configuration.
-
+    # Telegram configuration.
     token = os.getenv(
         "telegram_bot_token",
         "",
@@ -1691,7 +2121,10 @@ async def main():
         os.getenv("telegram_review_channel")
     )
 
-    if channel and channel == review_channel:
+    if (
+        channel
+        and channel == review_channel
+    ):
 
         raise ValueError(
             "The review channel must be distinct "
@@ -1718,14 +2151,17 @@ async def main():
             bot["username"],
         )
 
-    # Telegram-only connectivity test.
-
+    # Telegram connectivity test.
     if args.test:
 
         await asyncio.to_thread(
+
             telegram_request,
+
             token,
+
             "sendMessage",
+
             {
                 "chat_id": channel,
                 "text": (
@@ -1741,8 +2177,7 @@ async def main():
 
         return
 
-    # OpenAI environment configuration.
-
+    # OpenAI configuration.
     api_key = os.getenv(
         "openai_api_key",
         "",
@@ -1765,17 +2200,14 @@ async def main():
             "Prompt file is empty."
         )
 
-    processed = (
-        set()
-        if args.dry_run
-        else load_processed_links()
+    # Load the existing history even for previews.
+    processed = load_processed_links(
+        migrate=not args.dry_run
     )
 
     stop = asyncio.Event()
 
     loop = asyncio.get_running_loop()
-
-    # Graceful shutdown.
 
     def shutdown(*_):
 
@@ -1792,8 +2224,6 @@ async def main():
         signal.SIGTERM,
         shutdown,
     )
-
-    # Initialize OpenAI and start monitoring.
 
     async with AsyncOpenAI(
         api_key=api_key,
@@ -1831,6 +2261,7 @@ async def main():
                 )
 
             except asyncio.TimeoutError:
+
                 pass
 
     logging.info(
@@ -1839,7 +2270,7 @@ async def main():
 
 
 # =============================================================================
-# 16. APPLICATION ENTRY POINT
+# 17. APPLICATION ENTRY POINT
 # =============================================================================
 
 if __name__ == "__main__":
@@ -1849,6 +2280,7 @@ if __name__ == "__main__":
         asyncio.run(main())
 
     except KeyboardInterrupt:
+
         pass
 
     except Exception as exc:
