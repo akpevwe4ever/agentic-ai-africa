@@ -82,6 +82,7 @@ jobs:
         env:
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           openai_model: ${{ vars.OPENAI_MODEL }}
+          linkedin_model: ${{ vars.LINKEDIN_MODEL || 'gpt-6.2-sol' }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           linkedin_review_chat_id: ${{ secrets.LINKEDIN_REVIEW_CHAT_ID }}
           EDITION: ${{ inputs.edition || 'auto' }}
