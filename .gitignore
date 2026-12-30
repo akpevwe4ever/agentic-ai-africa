@@ -12,3 +12,8 @@ __pycache__/
 *.bak
 .DS_Store
 .pytest_cache/
+
+# Private LinkedIn editorial files
+drafts/
+linkedin_history.json
+linkedin_history.tmp
