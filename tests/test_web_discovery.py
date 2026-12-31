@@ -47,6 +47,48 @@ class ValidationTests(unittest.IsolatedAsyncioTestCase):
         accepted = await web.filter_candidates(rows, "agentic_ai", domains, {NEWS}, TODAY)
         self.assertEqual(len(accepted), 1)
 
+    def test_topic_prompts_separated_and_dates_explicit(self):
+        news = web.build_prompt("agentic_ai", TODAY)
+        jobs = web.build_prompt("job", TODAY)
+        self.assertIn("2026-12-29 through 2026-12-31", news)
+        self.assertNotIn("Greenhouse", news)
+        self.assertIn("2026-12-24 through 2026-12-31", jobs)
+        self.assertIn("Greenhouse", jobs)
+        self.assertIn("published_date=null", news)
+        self.assertIn("unknown publication date", jobs)
+
+    async def test_larger_pool_keeps_late_valid_candidates_and_final_cap(self):
+        domains = web.TOPICS["agentic_ai"][1]
+        urls = [NEWS + str(i) for i in range(web.MAX_DISCOVERED)]
+        rows = [row(url, published_date=None if i < 3 else "2026-12-30")
+                for i, url in enumerate(urls)]
+        result = await web.filter_candidates(rows, "agentic_ai", domains, set(urls), TODAY)
+        self.assertEqual(len(result), web.MAX_RESULTS)
+        self.assertEqual(result[0]["link"], urls[3])
+
+    async def test_missing_model_job_date_checked_from_employer(self):
+        record = {"id": 123, "title": "AI Engineer", "company_name": "Example",
+                  "first_published": "2026-12-27T12:00:00Z",
+                  "content": "AI engineering position in Africa.",
+                  "location": {"name": "Africa"}}
+        with patch.object(web, "get_greenhouse_job", return_value=record):
+            result = await web.filter_candidates(
+                [row(JOB, published_date=None, availability="reported_open", eligibility="unknown")],
+                "job", web.TOPICS["job"][1], {JOB}, TODAY)
+        self.assertEqual(result[0]["published"], "2026-12-27")
+
+    async def test_job_api_check_budget(self):
+        urls = [JOB + str(i) for i in range(web.MAX_DISCOVERED)]
+        rows = [row(url, availability="reported_open") for url in urls]
+        record = {"title": "AI Engineer", "company_name": "Example",
+                  "first_published": "2026-04-09T06:58:24-04:00",
+                  "content": "AI role", "location": {"name": "Africa"}}
+        with patch.object(web, "get_greenhouse_job", return_value=record) as lookup:
+            result = await web.filter_candidates(
+                rows, "job", web.TOPICS["job"][1], set(urls), TODAY)
+        self.assertEqual(result, [])
+        self.assertEqual(lookup.call_count, web.MAX_JOB_CHECKS)
+
     def test_only_completed_search_sources_accepted(self):
         domains = web.TOPICS["agentic_ai"][1]
         payload = {"output": [

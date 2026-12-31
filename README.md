@@ -1474,7 +1474,7 @@ is not an automatic subsequent step.
 The scheduled RSS cycle remains twice hourly. Opt-in web research is scheduled
 at minute 07 only (one rotating topic per invocation), and manual publish runs
 may also search if enabled. Per invocation, web discovery is limited to one
-Responses request, four built-in tool calls, three returned candidates, a
+Responses request, four built-in tool calls, up to eight discovery candidates, at most three accepted records and at most four employer API checks, a
 bounded timeout and the existing shared editorial analysis limit. These are
 request controls, not a guarantee of monetary cost. Manual offline mode does
 not make AI or Telegram calls; manual preview is paid and writes no history or
@@ -1485,3 +1485,24 @@ The public repository contains implementation code and hash-only processing
 history. Keep credentials, private review artifacts, database exports, raw
 candidate evidence and customer data outside the public repository. The private
 commercial intelligence system and database are not connected to this bot.
+
+
+## Google Jobs Discovery
+
+Optional Google Jobs integration through SerpApi extends
+career opportunity discovery beyond RSS and general web search.
+
+Features include:
+
+- Rotating career-focused search categories.
+- Reported posting-age filtering.
+- Employer and application-link consistency screening.
+- Shared SHA-256 processing history.
+- Bounded scheduled search usage.
+- Private Telegram editorial review.
+
+Google Jobs research leads are not automatically published.
+Original publication dates, application availability and
+geographic eligibility require verification.
+
+See [Google Jobs documentation](docs/google-jobs.md).
