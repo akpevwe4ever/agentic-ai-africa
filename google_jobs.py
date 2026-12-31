@@ -422,6 +422,13 @@ def main():
                     "link_preview_options": {"is_disabled": True},
                 })
                 sent += 1
+            except script.TelegramDeliveryUncertain:
+                if args.scheduled:
+                    try:
+                        persist_keys(processed, candidate_keys(candidate))
+                    except OSError:
+                        parser.exit(1, "Unconfirmed delivery and history save failed. Investigate before rerun.\n")
+                parser.exit(1, "Unconfirmed private delivery; not retried. Check Telegram manually.\n")
             except (RuntimeError, ValueError):
                 parser.exit(1, f"Private delivery failed after {sent} confirmed sends. No public publication.\n")
             if args.scheduled:
@@ -431,7 +438,7 @@ def main():
                     parser.exit(1, "Delivery confirmed but history save failed. Investigate before rerun.\n")
     print("\nPrivate messages sent:", sent)
     if args.scheduled:
-        print("Only SHA-256 search-slot and delivery IDs stored. No LLM or public publication.")
+        print("Only SHA-256 search-slot and job IDs stored. No LLM or public publication.")
     else:
         print("No OpenAI calls, public publication or history/database writes.")
 

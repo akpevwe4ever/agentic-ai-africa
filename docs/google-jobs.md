@@ -3,7 +3,7 @@
 Optional Google Jobs discovery via SerpApi complements RSS and OpenAI web
 research. The original publisher is unchanged; the existing serialized
 GitHub Actions workflow runs the job adapter separately and merges shared
-SHA-256 history after both sources have finished.
+SHA-256 history after both sources have finished, including when the RSS publisher fails.
 
 ## Local preview (no history writes)
 
@@ -66,9 +66,11 @@ against the same delivery channel. GitHub scheduling is not an SLA.
   and available provider job ID. Different URLs and changed identities
   for the same vacancy can evade these checks. Generic titles alone are
   not used as job identities.
-- Candidate IDs are persisted only after confirmed private delivery; a
-  search-slot hash is reserved before the search. Only SHA-256 values are
+- Candidate IDs are persisted after confirmed private delivery, or held
+  after an ambiguous delivery failure to avoid automatic duplicate sends.
+  A search-slot hash is reserved before the search. Only SHA-256 values are
   written to public history; candidate contents remain out of public logs.
+  See [Runtime reliability](runtime-reliability.md) for the missed-alert trade-off.
 - No model calls or database writes in the Google Jobs adapter.
 - Search-index dates, remote indicators and advertised companies are not proof
   of actual availability, identity or geographic eligibility. All candidates

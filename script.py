@@ -35,6 +35,8 @@ from zoneinfo import ZoneInfo
 from calendar import timegm
 from concurrent.futures import ThreadPoolExecutor
 from html import escape, unescape
+from http.client import HTTPException
+from threading import Lock
 from itertools import zip_longest
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -96,6 +98,9 @@ MAX_SCANNED_ENTRIES = 50
 
 REQUEST_TIMEOUT = 20
 MAX_FEED_BYTES = 2 * 1024 * 1024
+GOOGLE_NEWS_INTERVAL = 1.0
+TELEGRAM_READ_ATTEMPTS = 3
+TELEGRAM_MAX_RETRY_WAIT = 10
 
 SSL_CONTEXT = ssl.create_default_context()
 
@@ -1035,17 +1040,18 @@ def load_processed_links(migrate=True):
     return keys
 
 
-def remember(item, processed, delivered=False):
+def remember(item, processed, delivered=False, *, uncertain=False):
     """
     Record successfully processed URLs.
 
     Cross-publisher story fingerprints are recorded
-    only after successful publication or review delivery.
+    after confirmed delivery, or a deliberately suppressed ambiguous send.
+    An uncertain hold is not a claim of successful delivery.
     """
 
     keys = url_keys(item)
 
-    if delivered:
+    if delivered or uncertain:
         keys |= delivery_keys(item)
 
     new = keys - processed
@@ -1195,7 +1201,7 @@ def fresh_publication(entry, max_age, now=None):
 # 9. RSS FETCHING
 # =============================================================================
 
-def read_feed(url, max_age):
+def read_feed(url, max_age, on_rate_limit=None):
 
     opener = build_opener(
         HTTPSHandler(context=SSL_CONTEXT),
@@ -1326,6 +1332,9 @@ def read_feed(url, max_age):
 
     except HTTPError as exc:
 
+        if exc.code == 429 and on_rate_limit is not None:
+            on_rate_limit()
+
         logging.warning(
             "RSS HTTP %s: %s",
             exc.code,
@@ -1365,6 +1374,29 @@ def interleave(batches):
     ]
 
 
+class GoogleNewsGate:
+    """Pace one host; stop remaining requests to it after a 429 in this cycle."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.next_start = 0.0
+        self.blocked = False
+
+    def block(self):
+        self.blocked = True
+        logging.warning("Google News rate-limited; holding remaining Google News feeds this cycle.")
+
+    def read(self, url, max_age):
+        with self.lock:
+            if self.blocked:
+                return False, []
+            delay = self.next_start - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            self.next_start = time.monotonic() + GOOGLE_NEWS_INTERVAL
+            return read_feed(url, max_age, on_rate_limit=self.block)
+
+
 def fetch_new_items(processed):
 
     # Rotate topic priorities every half-hour.
@@ -1383,6 +1415,7 @@ def fetch_new_items(processed):
 
     loaded = 0
     total = 0
+    google_gate = GoogleNewsGate()
 
     with ThreadPoolExecutor(
         max_workers=6
@@ -1400,7 +1433,7 @@ def fetch_new_items(processed):
 
             futures = [
                 pool.submit(
-                    read_feed,
+                    google_gate.read if urlsplit(url).hostname == "news.google.com" else read_feed,
                     url,
                     max_age,
                 )
@@ -1779,78 +1812,101 @@ def format_message(item, analysis, review=False):
 # 13. TELEGRAM BOT API
 # =============================================================================
 
+class TelegramRateLimited(RuntimeError):
+    """The API has asked us to defer further sends."""
+
+
+class TelegramDeliveryUncertain(RuntimeError):
+    """A send was attempted but Telegram did not confirm its outcome."""
+
+
+def telegram_retry_after(result, headers=None):
+    """Read bounded, explicit flood-control delay. Do not truncate longer waits."""
+    params = result.get("parameters") if isinstance(result, dict) else None
+    value = params.get("retry_after") if isinstance(params, dict) else None
+    if type(value) is not int and headers is not None:
+        header = headers.get("Retry-After")
+        if isinstance(header, str) and re.fullmatch(r"[0-9]{1,6}", header):
+            value = int(header)
+    return value if type(value) is int and 1 <= value <= TELEGRAM_MAX_RETRY_WAIT else None
+
+
 def telegram_request(token, method, payload=None):
+    if not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", token):
+        raise ValueError("Invalid Telegram token format.")
+    if method not in {"getMe", "getChat", "sendMessage"}:
+        raise ValueError("Unsupported Telegram operation.")
 
-    if not re.fullmatch(
-        r"\d+:[A-Za-z0-9_-]+",
-        token,
-    ):
-
-        raise ValueError(
-            "Invalid Telegram token format."
-        )
-
+    sending = method == "sendMessage"
+    attempts = 1 if sending else TELEGRAM_READ_ATTEMPTS
     request = Request(
-
         f"https://api.telegram.org/bot{token}/{method}",
-
-        data=json.dumps(
-            payload or {}
-        ).encode("utf-8"),
-
-        headers={
-            "Content-Type": "application/json"
-        },
-
+        data=json.dumps(payload or {}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
         method="POST",
     )
 
-    try:
+    for attempt in range(attempts):
+        delay = None
+        outcome_uncertain = False
+        rate_limited = False
+        try:
+            opener = build_opener(HTTPSHandler(context=SSL_CONTEXT), NoRedirect())
+            with opener.open(request, timeout=REQUEST_TIMEOUT) as response:
+                raw = response.read(262145)
+            if len(raw) > 262144:
+                raise ValueError("Telegram response size invalid.")
+            result = json.loads(raw)
+            if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+                raise ValueError("Telegram response invalid.")
+            if result["ok"]:
+                if not isinstance(result.get("result"), dict):
+                    raise ValueError("Telegram result invalid.")
+                if sending and type(result["result"].get("message_id")) is not int:
+                    raise ValueError("Telegram message confirmation invalid.")
+                return result["result"]
+            code = result.get("error_code")
+            message = "Telegram rejected the request."
+            if type(code) is int:
+                message = f"Telegram API error {code}."
+                if code == 429:
+                    rate_limited = True
+                    delay = telegram_retry_after(result)
+                elif code >= 500 or code == 408:
+                    delay = 2 ** attempt
+                    outcome_uncertain = True
+        except HTTPError as exc:
+            message = f"Telegram HTTP {exc.code}."
+            if exc.code == 429:
+                rate_limited = True
+                try:
+                    raw = exc.read(32769)
+                    details = json.loads(raw) if len(raw) <= 32768 else {}
+                except (OSError, ValueError, HTTPException):
+                    details = {}
+                delay = telegram_retry_after(details, exc.headers)
+            elif exc.code >= 500 or exc.code == 408:
+                delay = 2 ** attempt
+                outcome_uncertain = True
+            exc.close()
+        except (OSError, ValueError, HTTPException) as exc:
+            message = f"Telegram connection/response failed ({type(exc).__name__})."
+            outcome_uncertain = True
+            reason = exc.reason if isinstance(exc, URLError) else exc
+            # Certificate problems are not solved by retrying or disabling TLS.
+            if not isinstance(reason, ssl.SSLCertVerificationError):
+                delay = 2 ** attempt
 
-        opener = build_opener(
-            HTTPSHandler(context=SSL_CONTEXT),
-            NoRedirect(),
-        )
-
-        with opener.open(
-            request,
-            timeout=REQUEST_TIMEOUT,
-        ) as response:
-
-            result = json.load(response)
-
-    except HTTPError as exc:
-
-        raise RuntimeError(
-            f"Telegram HTTP {exc.code}; "
-            "check bot permissions and channel."
-        ) from None
-
-    except URLError as exc:
-
-        reason = str(exc.reason).replace(
-            token,
-            "[REDACTED]",
-        )
-
-        raise RuntimeError(
-            f"Telegram connection failed: {reason}"
-        ) from None
-
-    except Exception as exc:
-
-        raise RuntimeError(
-            "Telegram connection failed: "
-            f"{type(exc).__name__}"
-        ) from None
-
-    if not result.get("ok"):
-
-        raise RuntimeError(
-            "Telegram rejected the request."
-        )
-
-    return result["result"]
+        # Never automatically retry sendMessage, even on rate limiting.
+        if sending and rate_limited:
+            raise TelegramRateLimited(message + " Further sends deferred.") from None
+        if sending and outcome_uncertain:
+            raise TelegramDeliveryUncertain(message + " Delivery unconfirmed; not retried.") from None
+        if delay is not None and not sending and attempt + 1 < attempts:
+            logging.warning("Telegram %s temporarily unavailable; retrying read-only request in %ds.", method, delay)
+            time.sleep(delay)
+            continue
+        raise RuntimeError(message) from None
 
 
 async def send_to_telegram(token, channel, message):
@@ -2046,6 +2102,15 @@ async def process_feeds(
 
         try:
             await send_to_telegram(token, destination, message)
+        except TelegramRateLimited:
+            logging.warning("Telegram flood control; stopping this cycle without recording an unaccepted send.")
+            raise
+        except TelegramDeliveryUncertain:
+            # The message might already exist, despite a lost response. Hold its
+            # fingerprints rather than blindly reposting it on the next cycle.
+            remember(item, processed, uncertain=True)
+            logging.error("Unconfirmed Telegram delivery; candidate held by hash. Check Telegram manually.")
+            raise
         except RuntimeError:
             if not review:
                 raise
