@@ -1408,3 +1408,80 @@ capabilities and support responsible enterprise AI adoption.
 
 - Telegram: https://t.me/AgenticAIAfrica
 - LinkedIn: https://www.linkedin.com/company/agenticaiafrica/
+## Optional live web research (editorial review)
+
+Agentic AI Africa Intelligence uses a hybrid discovery pipeline: RSS monitoring
+continues unchanged, with optional OpenAI-powered web research for AI engineering,
+African AI developments, jobs, training, grants and related opportunities.
+The web module uses curated source allowlists, consulted-URL checks, bounded
+requests, a shared editorial analysis cap and the existing persistent history.
+
+| Source | Freshness policy | Distribution |
+|---|---|---|
+| RSS | Original feed publication timestamp within 72 hours | Existing editorial rules |
+| Web news and engineering | Today or preceding two calendar days (publication date reported by source) | Private review |
+| Web jobs | Employer's original Greenhouse publication date no more than seven calendar days old | Private review |
+| Web training and opportunities | Source-reported publication date no more than seven calendar days old, with reported availability | Private review |
+
+An expired explicit deadline is rejected. Unknown deadlines are not inferred.
+The date of discovery, page update, or RSS syndication is not proof of the
+original posting date. Web discovery is not a guarantee of accuracy, employer
+eligibility or continued availability. Job verification in this version is
+limited to Greenhouse employer records. Other web research is model-reported
+evidence requiring source review. No automated LinkedIn publication is performed.
+
+### Local validation and previews
+
+```bash
+python -m pip install -r requirements.txt
+python -m py_compile script.py web_discovery.py
+python -m unittest discover -s tests -v
+python script.py --feeds-only
+python script.py --dry-run --web-search --web-only --web-topic agentic_ai
+python script.py --dry-run --web-search --web-only --web-topic job
+```
+
+Offline tests do not use API credits. Live previews use OpenAI credits but send
+no Telegram messages and do not update processing history. To test private
+delivery without modifying history:
+
+```bash
+python script.py --test-review
+python script.py --review-preview --web-search --web-only --web-topic agentic_ai
+```
+
+`--test` sends a single public connectivity test. Review destinations must be
+separate private Telegram channels. New web candidates always require private
+review; opportunities are held when no usable private destination is configured.
+If optional web discovery fails, RSS continues. Failed private deliveries are not
+recorded as delivered. Successful scheduled review deliveries share the same
+persistent duplicate history as public messages; manual approval/publication
+is not an automatic subsequent step.
+
+### GitHub Actions configuration
+
+| Setting | Type | Purpose |
+|---|---|---|
+| OPENAI_API_KEY | Secret | OpenAI authentication |
+| TELEGRAM_BOT_TOKEN | Secret | Bot authentication |
+| TELEGRAM_REVIEW_CHAT_ID | Secret | Private editorial review destination (falls back to LINKEDIN_REVIEW_CHAT_ID if configured) |
+| TELEGRAM_CHANNEL_USERNAME | Variable | Public Telegram destination |
+| OPENAI_MODEL | Variable | Editorial classifier |
+| WEB_SEARCH_MODEL | Variable | Research model; defaults to gpt-6.2-sol |
+| ENABLE_WEB_SEARCH | Variable | Optional live web discovery, disabled unless exactly true |
+| ENABLE_SCHEDULE | Variable | Existing scheduled RSS publication control |
+
+The scheduled RSS cycle remains twice hourly. Opt-in web research is scheduled
+at minute 07 only (one rotating topic per invocation), and manual publish runs
+may also search if enabled. Per invocation, web discovery is limited to one
+Responses request, four built-in tool calls, three returned candidates, a
+bounded timeout and the existing shared editorial analysis limit. These are
+request controls, not a guarantee of monetary cost. Manual offline mode does
+not make AI or Telegram calls; manual preview is paid and writes no history or
+messages. Candidate content from the preview is not emitted into public workflow
+logs. Use local previews to inspect details.
+
+The public repository contains implementation code and hash-only processing
+history. Keep credentials, private review artifacts, database exports, raw
+candidate evidence and customer data outside the public repository. The private
+commercial intelligence system and database are not connected to this bot.

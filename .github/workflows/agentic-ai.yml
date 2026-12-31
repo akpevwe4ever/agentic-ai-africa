@@ -4,15 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Choose offline testing or live Telegram publication
+        description: Choose offline tests, private-safe terminal preview or live publication
         type: choice
         default: offline
         options:
           - offline
+          - preview
           - publish
 
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '7 * * * *'
+    - cron: '37 * * * *'
 
 concurrency:
   group: agentic-ai-africa-publisher
@@ -53,8 +55,27 @@ jobs:
 
       - name: Run offline tests
         run: |
-          python -m py_compile script.py
+          python -m py_compile script.py web_discovery.py
           python -m unittest discover -s tests -v
+
+      - name: Preview web discovery (no Telegram or history writes)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        env:
+          openai_api_key: ${{ secrets.OPENAI_API_KEY }}
+          openai_model: ${{ vars.OPENAI_MODEL }}
+          web_search_model: ${{ vars.WEB_SEARCH_MODEL }}
+          max_items_per_run: "3"
+        run: |
+          set -euo pipefail
+          preview_log="$(mktemp "$RUNNER_TEMP/web-preview.XXXXXX")"
+          trap 'rm -f "$preview_log"' EXIT
+          if python script.py --dry-run --web-search --web-only >"$preview_log" 2>&1; then
+            grep -E 'Web research topic=|Cycle completed:' "$preview_log" || true
+            echo "Preview completed. Run locally to inspect candidate details."
+          else
+            echo "::error::Web preview failed. Run locally to diagnose."
+            exit 1
+          fi
 
       - name: Check existing processing history
         if: github.event_name == 'schedule' || inputs.mode == 'publish'
@@ -91,7 +112,7 @@ jobs:
           )
           PY
 
-      - name: Publish one RSS cycle
+      - name: Publish one intelligence cycle
         id: publish_cycle
 
         if: github.event_name == 'schedule' || inputs.mode == 'publish'
@@ -99,13 +120,19 @@ jobs:
         env:
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_channel_username: ${{ vars.TELEGRAM_CHANNEL_USERNAME }}
-          telegram_review_channel: ${{ vars.TELEGRAM_REVIEW_CHANNEL }}
+          telegram_review_channel: ${{ secrets.TELEGRAM_REVIEW_CHAT_ID || secrets.LINKEDIN_REVIEW_CHAT_ID || vars.TELEGRAM_REVIEW_CHANNEL }}
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           openai_model: ${{ vars.OPENAI_MODEL }}
+          web_search_model: ${{ vars.WEB_SEARCH_MODEL }}
+          ENABLE_WEB_SEARCH: ${{ vars.ENABLE_WEB_SEARCH == 'true' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 * * * *') }}
           max_items_per_run: "5"
 
         run: |
-          python script.py --once
+          if [ "$ENABLE_WEB_SEARCH" = "true" ]; then
+            python script.py --once --web-search
+          else
+            python script.py --once
+          fi
 
       - name: Persist processed IDs without overwriting remote history
 

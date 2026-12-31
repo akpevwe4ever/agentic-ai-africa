@@ -29,6 +29,9 @@ import ssl
 import time
 import unicodedata
 
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
+
 from calendar import timegm
 from concurrent.futures import ThreadPoolExecutor
 from html import escape, unescape
@@ -54,6 +57,8 @@ import feedparser
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
+import web_discovery
+
 
 # =============================================================================
 # 1. CONFIGURATION
@@ -75,6 +80,7 @@ PROMPT_FILE = BASE_DIR / "prompts" / "ai_tracker.txt"
 HISTORY_FILE = BASE_DIR / "processed_links.txt"
 
 OPENAI_MODEL = os.getenv("openai_model") or "gpt-4o-mini"
+WEB_SEARCH_MODEL = os.getenv("web_search_model") or "gpt-6.2-sol"
 
 CHECK_INTERVAL = 30 * 60
 
@@ -764,6 +770,7 @@ TRACKING_PARAMS = {
     "yclid",
     "gbraid",
     "wbraid",
+    "gh_src",
 }
 
 
@@ -1587,7 +1594,8 @@ async def analyze_with_ai(item, client, prompt):
             messages=[
                 {
                     "role": "system",
-                    "content": prompt,
+                    "content": (prompt + "\nEditorial date in Lagos: " +
+                                datetime.now(ZoneInfo("Africa/Lagos")).date().isoformat()),
                 },
                 {
                     "role": "user",
@@ -1664,6 +1672,24 @@ async def analyze_with_ai(item, client, prompt):
 # 12. TELEGRAM MESSAGE FORMATTING
 # =============================================================================
 
+def explicit_deadline(item):
+    """Only extract unambiguous labelled ISO dates; other dates require review."""
+    if item.get("discovery_method") == "web_search":
+        value = item.get("application_deadline")
+        return date.fromisoformat(value) if value else None
+    matches = set(re.findall(
+        r"\b(?:application deadline|registration deadline|closing date|applications close|deadline)"
+        r"\s*[:–—-]?\s*(?:on\s+)?(\d{4}-\d{2}-\d{2})\b",
+        f"{item.get('title', '')} {item.get('summary', '')}", re.I,
+    ))
+    if len(matches) == 1:
+        try:
+            return date.fromisoformat(matches.pop())
+        except ValueError:
+            pass
+    return None
+
+
 def format_message(item, analysis, review=False):
 
     if not valid_link(item["link"]):
@@ -1680,12 +1706,14 @@ def format_message(item, analysis, review=False):
         f"<i>📡 Source: {escape(item['source'][:160])}</i>",
     ]
 
+    web = item.get("discovery_method") == "web_search"
     if item.get("published"):
+        date_label = "Source date" if web else "RSS date"
+        lines.append(f"<i>📅 {date_label}: {escape(item['published'])}</i>")
 
-        lines.append(
-            f"<i>📅 RSS date: "
-            f"{escape(item['published'])}</i>"
-        )
+    if web:
+        lines.append("<i>Discovery: Web search — private review</i>")
+        lines.append(escape(item.get("verification_note", "")))
 
     if review:
 
@@ -1708,6 +1736,12 @@ def format_message(item, analysis, review=False):
             "<b>Africa &amp; Remote Check:</b>",
             escape(analysis["job_location"]),
         ])
+
+    if category in ACTION_CATEGORIES:
+        confirmed_date = explicit_deadline(item)
+        if confirmed_date or web:
+            deadline = confirmed_date.isoformat() if confirmed_date else "Not specified by source"
+            lines.extend(["", "<b>Application deadline:</b>", escape(deadline)])
 
     if analysis["next_step"]:
 
@@ -1733,8 +1767,8 @@ def format_message(item, analysis, review=False):
     lines.extend([
         "",
         f'🔗 <a href="{safe_link}">{label}</a>',
-        "<i>AI-assisted RSS summary. "
-        "Confirm details at the source.</i>",
+        ("<i>AI-assisted web research. Confirm details at the source.</i>"
+         if web else "<i>AI-assisted RSS summary. Confirm details at the source.</i>"),
         "⚡ <i>Agentic AI Africa Intelligence</i>",
     ])
 
@@ -1853,6 +1887,11 @@ async def process_feeds(
     processed,
     stop,
     dry_run,
+    *,
+    web_search=False,
+    web_only=False,
+    web_topic=None,
+    preview_to_review=False,
 ):
 
     # Preview uses a temporary copy of processing history.
@@ -1860,10 +1899,25 @@ async def process_feeds(
 
         processed = set(processed)
 
-    items = await asyncio.to_thread(
-        fetch_new_items,
-        processed,
-    )
+    items = [] if web_only else await asyncio.to_thread(fetch_new_items, processed)
+
+    if web_search:
+        if not dry_run and not review_channel:
+            logging.warning("Web research skipped: private review channel not configured.")
+        else:
+            try:
+                topic = web_topic or web_discovery.choose_topic(datetime.now(timezone.utc))
+                web_items = await asyncio.wait_for(
+                    web_discovery.discover(client, WEB_SEARCH_MODEL, topic), timeout=110
+                )
+                # Existing history and shared analysis cap apply to both sources.
+                web_items = [item for item in web_items if not already_seen(item, processed)]
+                items = interleave([items, web_items])
+            except Exception as exc:
+                # Do not log API payloads, credentials or raw exceptions.
+                logging.warning("Web discovery unavailable (%s); RSS continues.", type(exc).__name__)
+                if web_only:
+                    raise RuntimeError("Web-only preview failed; no publication.") from None
 
     limit = (
         min(3, MAX_ITEMS_PER_RUN)
@@ -1901,20 +1955,20 @@ async def process_feeds(
 
         attempts += 1
 
-        analysis = await analyze_with_ai(
-            item,
-            client,
-            prompt,
-        )
+        try:
+            analysis = await analyze_with_ai(item, client, prompt)
+        except RuntimeError:
+            if item.get("discovery_method") != "web_search":
+                raise
+            logging.warning("Web candidate editorial analysis failed; RSS continues.")
+            continue
 
         if analysis is None:
 
             rejected += 1
 
-            logging.info(
-                "Rejected: %s",
-                item["title"],
-            )
+            logging.info("Rejected candidate (%s).",
+                         item.get("discovery_method", "rss"))
 
             if not dry_run:
 
@@ -1925,10 +1979,25 @@ async def process_feeds(
 
             continue
 
+        if analysis["category"] in ACTION_CATEGORIES:
+            deadline = explicit_deadline(item)
+            if deadline and deadline < datetime.now(ZoneInfo("Africa/Lagos")).date():
+                rejected += 1
+                logging.info("Rejected opportunity with expired explicit deadline.")
+                if not dry_run:
+                    remember(item, processed)
+                continue
+
+        web = item.get("discovery_method") == "web_search"
+        # Fail closed for action categories or web candidates if no private review.
+        needs_review = web or analysis["category"] in ACTION_CATEGORIES
+        if needs_review and not review_channel and not dry_run:
+            logging.warning("Held item: private review destination not configured.")
+            continue
+
         review = bool(
-            review_channel
-            and analysis["category"]
-            in REVIEW_CATEGORIES
+            preview_to_review or needs_review or
+            (review_channel and analysis["category"] in REVIEW_CATEGORIES)
         )
 
         message = format_message(
@@ -1955,6 +2024,12 @@ async def process_feeds(
                 item["link"],
             )
 
+            if preview_to_review:
+                await send_to_telegram(
+                    token, review_channel,
+                    "<b>PRIVATE TEST PREVIEW — not published</b>\n" + message,
+                )
+
             # Prevent repeated stories within this preview
             # without writing to the persistent ledger.
             processed.update(
@@ -1969,11 +2044,13 @@ async def process_feeds(
             else channel
         )
 
-        await send_to_telegram(
-            token,
-            destination,
-            message,
-        )
+        try:
+            await send_to_telegram(token, destination, message)
+        except RuntimeError:
+            if not review:
+                raise
+            logging.warning("Private review delivery failed; candidate not recorded.")
+            continue
 
         # Do not mark a delivery until Telegram
         # confirms that the request succeeded.
@@ -1986,11 +2063,10 @@ async def process_feeds(
         reviewed += int(review)
         published += int(not review)
 
-        logging.info(
-            "Delivered (%s): %s",
-            "review" if review else "public",
-            item["title"],
-        )
+        if review:
+            logging.info("Delivered (review): candidate withheld from public logs.")
+        else:
+            logging.info("Delivered (public): %s", item["title"])
 
         try:
 
@@ -2084,7 +2160,23 @@ async def main():
         help="Run one cycle then exit",
     )
 
+    mode.add_argument("--test-review", action="store_true",
+                      help="Send one private Telegram connectivity test; no AI")
+    mode.add_argument("--review-preview", action="store_true",
+                      help="Send up to three previews privately; no history writes")
+    parser.add_argument("--web-search", action="store_true",
+                        help="Enable bounded live web discovery for this run")
+    parser.add_argument("--web-only", action="store_true",
+                        help="Skip RSS for a web-only preview")
+    parser.add_argument("--web-topic", choices=sorted(web_discovery.TOPICS))
     args = parser.parse_args()
+    preview = args.dry_run or args.review_preview
+    if args.web_only and not (preview and args.web_search):
+        parser.error("--web-only requires --web-search and a preview mode")
+    if args.web_topic and not args.web_search:
+        parser.error("--web-topic requires --web-search")
+    if args.web_search and (args.test or args.test_review or args.feeds_only or not (preview or args.once)):
+        parser.error("--web-search requires --once, --dry-run or --review-preview")
 
     # RSS-only connectivity test.
     if args.feeds_only:
@@ -2119,6 +2211,7 @@ async def main():
 
     review_channel = channel_value(
         os.getenv("telegram_review_channel")
+        or os.getenv("linkedin_review_chat_id")
     )
 
     if (
@@ -2126,10 +2219,13 @@ async def main():
         and channel == review_channel
     ):
 
-        raise ValueError(
-            "The review channel must be distinct "
-            "from the public channel."
-        )
+        if args.test_review or args.review_preview:
+            raise ValueError("Review channel must be distinct from public channel.")
+        logging.warning("Private review disabled: same destination as public.")
+        review_channel = None
+
+    if (args.test_review or args.review_preview) and review_channel is None:
+        raise ValueError("Configure a private Telegram review channel first.")
 
     if not args.dry_run:
 
@@ -2151,8 +2247,24 @@ async def main():
             bot["username"],
         )
 
+        # Compare resolved IDs, rather than aliases such as @name versus numeric ID.
+        if review_channel is not None:
+            try:
+                public_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": channel})
+                private_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": review_channel})
+                if public_chat["id"] == private_chat["id"] or private_chat.get("type") != "channel":
+                    raise ValueError("Review must be a separate Telegram channel.")
+                if private_chat.get("username") or private_chat.get("active_usernames"):
+                    raise ValueError("Review channel must be private, without public usernames.")
+                channel, review_channel = public_chat["id"], private_chat["id"]
+            except (RuntimeError, ValueError, KeyError, TypeError):
+                if args.test_review or args.review_preview:
+                    raise RuntimeError("Private channel validation failed; no message sent.") from None
+                logging.warning("Private review unavailable; web and opportunity publication held.")
+                review_channel = None
+
     # Telegram connectivity test.
-    if args.test:
+    if args.test or args.test_review:
 
         await asyncio.to_thread(
 
@@ -2163,11 +2275,10 @@ async def main():
             "sendMessage",
 
             {
-                "chat_id": channel,
-                "text": (
-                    "✅ Agentic AI Africa Intelligence "
-                    "is connected."
-                ),
+                "chat_id": review_channel if args.test_review else channel,
+                "text": ("✅ PRIVATE REVIEW TEST — Agentic AI Africa Intelligence."
+                         if args.test_review else
+                         "✅ Agentic AI Africa Intelligence is connected."),
             },
         )
 
@@ -2202,7 +2313,7 @@ async def main():
 
     # Load the existing history even for previews.
     processed = load_processed_links(
-        migrate=not args.dry_run
+        migrate=not preview
     )
 
     stop = asyncio.Event()
@@ -2247,10 +2358,14 @@ async def main():
                 prompt,
                 processed,
                 stop,
-                args.dry_run,
+                preview,
+                web_search=args.web_search,
+                web_only=args.web_only,
+                web_topic=args.web_topic,
+                preview_to_review=args.review_preview,
             )
 
-            if args.once or args.dry_run:
+            if args.once or preview:
                 break
 
             try:

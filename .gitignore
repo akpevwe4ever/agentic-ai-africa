@@ -1,19 +1,55 @@
+# Local secrets and private configuration (never commit real values)
 .env
-.env.local
-venv/
+.env.*
+.env-*
+*.env
+*.env.*
+!.env.example
+.envrc
 .venv/
+venv/
+secrets/
+.secrets/
+private/
+Agentic AI Africa Intelligence Private/
+certificates/
+credentials/
+*.pem
+*.key
+*.cer
+*.crt
+*.p12
+*.pfx
+*.jks
+*.kdbx
+credentials*.json
+service-account*.json
+token*.json
+.netrc
+.ssh/
+
+# Private editorial output and local state
 drafts/
 linkedin_history.json
-__pycache__/
-*.pyc
+linkedin_history.tmp
+last_ai_response.json
+*.sqlite
+*.sqlite3
+*.db
 *.session
 *.log
 *.tmp
 *.bak
-.DS_Store
+*.zip
+*.tar.gz
+*.dump
+agentic-ai-africa-code-review.txt
 venv-packages-local.txt
 
-# Private LinkedIn editorial files
-drafts/
-linkedin_history.json
-linkedin_history.tmp
+# Python and OS artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+
+# processed_links.txt remains tracked for scheduled deduplication.
