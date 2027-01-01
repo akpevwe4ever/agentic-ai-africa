@@ -14,6 +14,9 @@ from zoneinfo import ZoneInfo
 
 from openai import AsyncOpenAI
 import review_base as base
+import source_freshness as sf
+import verified_candidates as vc
+import tavily_discovery as tavily
 
 
 # ============================================================
@@ -24,7 +27,7 @@ ROOT = base.ROOT
 DRAFTS = ROOT / "drafts"
 CACHE = DRAFTS / "last_ai_response.json"
 
-MODEL = os.getenv("linkedin_model") or "gpt-6.3-astra"
+MODEL = os.getenv("linkedin_model") or "gpt-4o-mini"
 
 
 # ============================================================
@@ -117,17 +120,49 @@ def clean(summary):
     return s[:ends[-1].end()] if ends else ""
 
 
-def collect(seen):
+def collect(seen, edition="monday", use_web=False):
+    """Use publisher metadata, never search snippets, as editorial evidence."""
+    candidates = base.collect(seen.copy())[:12]
+    rows = []
+    checked = set()
+    used = set(seen)
 
-    return [
+    def verify(candidates):
+        for candidate in candidates:
+            url = candidate["link"]
+            if url in checked:
+                continue
+            checked.add(url)
+            try:
+                host = sf.publisher_host(url)
+                if not host:
+                    continue
+                item = vc.verify_web({"link": url, "topic": "agentic_ai"},
+                                     base.bot.SSL_CONTEXT)
+                summary = clean(item["summary"])
+                keys = {key(url), base.bot.title_key(item["title"])}
+                if len(summary) < 50 or keys & used:
+                    continue
+                used.update(keys)
+                rows.append(dict(item, host=host, summary=summary,
+                                 source=publisher_name(host)))
+            except (ValueError, OSError):
+                continue
 
-        dict(x, summary=s)
+    verify(candidates)
+    if use_web and len(rows) < 2:
+        api_key = os.getenv("TAVILY_API_KEY", "").strip()
+        if api_key:
+            try:
+                verify(tavily.discover(api_key, "agentic_ai" if edition == "monday" else "africa_ai"))
+            except tavily.TavilyUnavailable:
+                print("Tavily unavailable; continuing with RSS or education.")
+    print("Publisher-date checked editorial candidates:", len(rows))
+    return rows[:8]
 
-        for x in base.collect(seen.copy())
 
-        if len(s := clean(x["summary"])) >= 50
-
-    ]
+def publisher_name(host):
+    return base.FEEDS.get(host, (host, ""))[0]
 
 
 # ============================================================
@@ -314,8 +349,6 @@ async def generate(rows, edition, topic):
 
             ],
 
-            reasoning={"effort": "low"},
-
             max_output_tokens=5000,
 
             store=False,
@@ -438,7 +471,7 @@ def compose(d, rows, topic):
         check(
 
             host not in hosts
-            and base.direct(x["link"], host),
+            and sf.publisher_host(x["link"]) == host,
 
             "Duplicate publisher or invalid URL."
 
@@ -465,7 +498,7 @@ def compose(d, rows, topic):
 
         )
 
-        publisher = base.FEEDS[host][0]
+        publisher = publisher_name(host)
 
         if publisher.casefold() not in fact.casefold():
 
@@ -518,13 +551,18 @@ def compose(d, rows, topic):
     # Validate original editorial sections.
     # --------------------------------------------------------
 
-    opening = text(d["opening"], 450)
+    check(
+        len(sections) == 2,
+        "Exactly two analytical sections required."
+    )
+
+    opening = text(d["opening"], 550)
 
     analysis = [
 
         (
             text(s["heading"], 65),
-            text(s["body"], 700)
+            text(s["body"], 550)
         )
 
         for s in sections
@@ -715,8 +753,8 @@ def compose(d, rows, topic):
     )
 
     check(
-        words >= 100,
-        "Editorial too thin for publication."
+        100 <= words <= 300,
+        f"Editorial word count outside limits: {words}."
     )
 
     check(
@@ -746,7 +784,7 @@ def compose(d, rows, topic):
 
     review = (
 
-        "RSS-based commentary. "
+        "Publisher-metadata-based commentary. "
         "Read the original articles before posting."
 
         + "\n\n"
@@ -1261,6 +1299,8 @@ async def main():
 
     )
 
+    p.add_argument("--web-search", action="store_true",
+                   help="Allow one Tavily request if RSS evidence is sparse")
     args = p.parse_args()
 
     if args.self_test:
@@ -1285,10 +1325,7 @@ async def main():
 
         for x in collect(set()):
 
-            ok = base.reachable(
-                x["link"],
-                x["host"]
-            )
+            ok = True  # collect already checked the original publisher
 
             print(
 
@@ -1388,18 +1425,7 @@ async def main():
 
         if args.education_only
 
-        else [
-
-            x
-
-            for x in collect(seen)
-
-            if base.reachable(
-                x["link"],
-                x["host"]
-            )
-
-        ]
+        else collect(seen, edition, args.web_search)
 
     )
 

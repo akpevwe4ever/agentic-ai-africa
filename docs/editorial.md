@@ -28,7 +28,9 @@ python3 -m pip check
 | Monday | Enterprise AI, agentic systems, RAG, workflow integration, evaluation, security and engineering |
 | Friday | African and global AI industry, business, investment, startups, governance and professional development |
 
-News-based drafts use supplied source evidence. Educational drafts use a
+News-based drafts use original publisher metadata with checked publication dates.
+Optional Tavily discovery is limited to one basic request when fewer than two
+RSS candidates pass verification. Search snippets are not used as evidence. Educational drafts use a
 topic bank. Unsuitable output may be skipped. The editorial system checks
 structured content and references, but human verification remains necessary.
 
@@ -94,6 +96,10 @@ Private delivery is not public approval. Publication on LinkedIn remains
 manual. Generated drafts, saved model responses and private editorial history
 should stay outside Git.
 
+Use `--web-search` to opt into Tavily locally, with `TAVILY_API_KEY` in `.env`.
+For cloud use, add the `TAVILY_API_KEY` secret and set
+`ENABLE_LINKEDIN_WEB_SEARCH=true`. Leave it false to avoid search charges.
+
 ## Optional cloud automation
 
 The separate `.github/workflows/linkedin-drafts.yml` supports offline
@@ -104,9 +110,9 @@ for scheduled runs unless explicitly enabled with the repository variable
 | Repository configuration | Type |
 | --- | --- |
 | `TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY`, `LINKEDIN_REVIEW_CHAT_ID` | Secret |
-| `LINKEDIN_MODEL`, `ENABLE_LINKEDIN_DRAFTS` | Variable |
+| `LINKEDIN_MODEL`, `ENABLE_LINKEDIN_DRAFTS`, `ENABLE_LINKEDIN_WEB_SEARCH` | Variable |
 
-The configured editorial schedule is Monday and Friday at 07:30 WAT
-(06:30 UTC). This is independent of the public intelligence schedule.
+The configured editorial schedule is Monday and Friday at 09:00 WAT
+(08:00 UTC). This is independent of the public intelligence schedule.
 Select the manual `offline` mode for tests, or `draft` for an intentional
 private draft generation. GitHub Actions timing is not guaranteed.

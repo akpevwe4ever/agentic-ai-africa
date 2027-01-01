@@ -21,7 +21,7 @@ on:
           - friday
 
   schedule:
-    - cron: '30 6 * * 1,5'
+    - cron: '0 8 * * 1,5'
 
 permissions:
   contents: read
@@ -82,13 +82,17 @@ jobs:
         env:
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           openai_model: ${{ vars.OPENAI_MODEL }}
-          linkedin_model: ${{ vars.LINKEDIN_MODEL || 'gpt-6.2-sol' }}
+          linkedin_model: ${{ vars.LINKEDIN_MODEL || 'gpt-4o-mini' }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           linkedin_review_chat_id: ${{ secrets.LINKEDIN_REVIEW_CHAT_ID }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          EDITORIAL_WEB_SEARCH: ${{ vars.ENABLE_LINKEDIN_WEB_SEARCH }}
           EDITION: ${{ inputs.edition || 'auto' }}
 
         run: |
-          python linkedin_drafts.py --edition "$EDITION"
+          args=(--edition "$EDITION")
+          if [ "$EDITORIAL_WEB_SEARCH" = "true" ]; then args+=(--web-search); fi
+          python linkedin_drafts.py "${args[@]}"
 
       - name: Save duplicate history
         if: >
