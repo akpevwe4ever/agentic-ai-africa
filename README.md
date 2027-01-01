@@ -131,10 +131,10 @@ These live commands may incur API charges and post directly to the configured pu
 
 ## Scheduled deployment
 
-The public workflow is [`.github/workflows/agentic-ai.yml`](.github/workflows/agentic-ai.yml). When enabled, it targets **Monday, Wednesday and Friday at 09:15 WAT (08:15 UTC)**, or three cycles per week. GitHub Actions scheduling may be delayed.
+The public workflow is [`.github/workflows/agentic-ai.yml`](.github/workflows/agentic-ai.yml). When enabled, it targets **09:15 WAT (08:15 UTC) every day**, for seven cycles per week. GitHub Actions scheduling may be delayed.
 
 ```yaml
-cron: '15 8 * * 1,3,5'
+cron: '15 8 * * *'
 ```
 
 Configure GitHub repository **Settings → Secrets and variables → Actions**:
@@ -170,11 +170,11 @@ Use manual workflow modes before enabling scheduling:
 
 ### Cost controls
 
-Every enabled scheduled run considers up to **three candidates in total**, not three per discovery source. With three scheduled runs per week:
+Every enabled scheduled run considers up to **three candidates in total**, not three per discovery source. With seven scheduled runs per week:
 
-- Up to nine editorial model analyses.
-- Up to three basic Tavily searches when Tavily is selected, or three bounded OpenAI web-research requests with up to twelve web-tool calls when OpenAI is selected instead.
-- Up to three SerpApi searches if Google Jobs is enabled.
+- Up to twenty-one editorial model analyses.
+- Up to seven basic Tavily searches when Tavily is selected, or seven bounded OpenAI web-research requests with up to twenty-eight web-tool calls when OpenAI is selected instead.
+- Up to seven SerpApi searches if Google Jobs is enabled.
 - Deterministic supported job and training messages without an additional editorial model call.
 
 No paid web-provider fallback is attempted if Tavily fails. Manual runs and optional LinkedIn drafts may incur additional costs. These are application request limits, not monetary spending caps.

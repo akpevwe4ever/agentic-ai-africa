@@ -69,7 +69,7 @@ original dates and unverifiable opportunity requirements are rejected.
 
 A search timeout, quota error or missing credential does not prevent
 healthy RSS or Google Jobs from continuing. A basic search normally costs one
-Tavily credit, so three scheduled weekly cycles consume at most three basic
+Tavily credit, so seven scheduled weekly cycles consume at most seven basic
 search credits each week for this integration, excluding manual runs.
 Actual usage depends on the provider's billing and account plan.
 See the [Tavily Search API reference](https://docs.tavily.com/documentation/api-reference/endpoint/search).

@@ -2,8 +2,8 @@
 
 ## Unified execution and channel separation
 
-The public publisher uses one serialized workflow with three scheduled runs
-per week at 09:15 WAT on Monday, Wednesday and Friday. RSS is always enabled;
+The public publisher uses one serialized workflow with one scheduled run
+per day at 09:15 WAT, seven days per week. RSS is always enabled;
 optional web research and Google Jobs join the same independent verification
 and delivery pipeline when their explicit variables are true. The workflow
 does not send candidates to a private editorial channel.

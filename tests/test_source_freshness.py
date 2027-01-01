@@ -149,7 +149,7 @@ class DiscoveryTests(unittest.TestCase):
 class ScheduleTests(unittest.TestCase):
     def test_workflow_schedule_and_spend_cap(self):
         workflow = (Path(script.__file__).parent / ".github/workflows/agentic-ai.yml").read_text()
-        self.assertIn("cron: '15 8 * * 1,3,5'", workflow)
+        self.assertIn("cron: '15 8 * * *'", workflow)
         self.assertEqual(workflow.count("cron:"), 1)
         self.assertIn('max_items_per_run: "3"', workflow)
         self.assertIn('args+=(--web-search)', workflow)

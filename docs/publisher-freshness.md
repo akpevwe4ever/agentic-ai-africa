@@ -2,7 +2,7 @@
 
 ## Publication and spend controls
 
-The public Telegram cycle runs Monday, Wednesday and Friday at 09:15 WAT
+The public Telegram cycle runs every day at 09:15 WAT
 (08:15 UTC). The schedule is a target, not a delivery SLA. A manual workflow
 publish is an additional live run.
 
@@ -19,10 +19,10 @@ enabled through repository variables:
 | ENABLE_GOOGLE_JOBS | One SerpApi Google Jobs search per cycle, using SERPAPI_API_KEY secret |
 | ENABLE_LINKEDIN_DRAFTS | Separate editorial draft workflow; not part of the public publisher |
 
-With both discovery switches enabled, three scheduled runs per week allow
-up to three selected-provider web searches (three basic Tavily credits or
-three OpenAI Responses requests with up to twelve tool calls), three SerpApi
-searches and up to nine editorial model calls per week. Costs depend on
+With both discovery switches enabled, seven scheduled runs per week allow
+up to seven selected-provider web searches (seven basic Tavily credits or
+seven OpenAI Responses requests with up to twenty-eight tool calls), seven SerpApi
+searches and up to twenty-one editorial model calls per week. Costs depend on
 provider pricing and usage. Manual runs and LinkedIn drafts are additional.
 
 ## Independent verification and routing
