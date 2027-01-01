@@ -26,8 +26,10 @@ and human-in-the-loop editorial workflows.
 | Deployment | GitHub Actions |
 | Version control | Git and GitHub |
 | Delivery channels | Telegram and manually published LinkedIn content |
-| Article freshness | Maximum 72 hours |
-| Automated intelligence tests | 26 offline tests |
+| Article freshness | Original publisher publication within 72 hours |
+| Scheduled Telegram cycle | Monday, Wednesday and Friday, 09:15 WAT |
+| Scheduled AI analysis budget | Up to 3 analyses per cycle; 9 per week |
+| Automated intelligence tests | 109 offline tests |
 | Editorial approach | Human-in-the-loop review |
 
 ## AI Engineering Portfolio
@@ -49,7 +51,7 @@ relevant to enterprise AI applications:
 - LLM-based classification and information extraction
 - Structured AI outputs and response validation
 - Configurable AI model integration
-- Publication freshness filtering
+- Original-source publication-date verification before AI analysis
 - URL normalisation and tracking parameter removal
 - Persistent duplicate detection
 - Cross-publisher headline fingerprinting
@@ -82,7 +84,7 @@ can be time-consuming.
 
 The project explores how AI-assisted workflows can support:
 
-- Continuous industry monitoring
+- Scheduled industry monitoring
 - Timely and relevant information discovery
 - Concise intelligence summaries
 - Reduced repetitive news publication
@@ -96,14 +98,21 @@ The platform consists of two complementary systems.
 
 ### Agentic AI Africa Intelligence
 
-An automated intelligence and opportunity monitoring system
-that collects recent RSS updates, classifies relevant
-information, generates concise summaries and publishes
-curated updates through the official Telegram Bot API.
+A scheduled intelligence system that collects recent updates from
+allowlisted direct publisher RSS feeds, checks original article dates
+on publisher pages, filters repeats, and classifies and summarises
+suitable content using structured AI outputs.
 
-The system prioritises articles published within the
-previous 72 hours and maintains persistent processing
-history to reduce duplicate publication.
+Accepted news is routed to the public Telegram channel or editorial
+review, depending on its category. Opportunity leads and optional
+web-discovered candidates are never automatically posted publicly.
+
+The automatic workflow runs on Monday, Wednesday and Friday at
+09:15 WAT (08:15 UTC), with at most three editorial model analyses
+per run. Paid web search and Google Jobs are manual research tools.
+The separate LinkedIn editorial workflow remains available on demand.
+
+[Publication freshness, cost controls and commands](docs/publisher-freshness.md).
 
 ### Agentic AI Africa Editorial
 
@@ -135,12 +144,16 @@ manual publication on LinkedIn.
 - AI creator tools
 - Technical and professional capacity building
 
-The intelligence system distinguishes free course access
-from free certificates, paid examinations and
-scholarship-funded training.
+The categories describe editorial scope, not a guarantee that each
+category is discovered or published every cycle. The automatic pipeline
+currently uses four direct publisher feeds. Jobs, training, grants and
+business opportunities require private review of availability, eligibility,
+and deadlines. Optional paid discovery is initiated manually.
 
-Africa and remote-work eligibility checks appear only
-in relevant job posts.
+The intelligence system distinguishes free course access from free
+certificates, paid examinations and scholarship-funded training.
+Africa and remote-work eligibility information is included only
+in relevant job messages.
 
 ## System Architecture
 
@@ -148,19 +161,27 @@ in relevant job posts.
 
 ```mermaid
 flowchart TD
-    A[RSS Sources] --> B[72-Hour Publication Filter]
-    B --> C[Keyword and Relevance Filtering]
-    C --> D[URL Normalisation]
-    D --> E[Persistent Duplicate Detection]
-    E --> F[OpenAI Classification and Summarisation]
-    F --> G[Structured Output Validation]
-    G --> H{Publication Routing}
-    H --> I[Public Telegram Channel]
-    H --> J[Optional Private Review]
-    I --> K[Update SHA-256 History]
+    A[Direct publisher RSS] --> B[RSS recency and relevance hints]
+    B --> C[URL normalisation and duplicate checks]
+    C --> D[Load original publisher article]
+    D --> E{Original publication within 72 hours?}
+    E -->|No or uncertain| X[Skip without model call]
+    E -->|Yes| F[OpenAI classification and summary]
+    F --> G[Structured output validation]
+    G --> H{Editorial routing}
+    H -->|Eligible news| I[Public Telegram]
+    H -->|Requires review| J[Private Telegram review]
+    H -->|Rejected or review unavailable| Z[Withhold]
+    I --> K[Update SHA-256 history]
     J --> K
-    K --> L[Persist History to GitHub]
+    K --> L[Merge history into GitHub]
+    M[Optional web or Google Jobs research] --> N[Explicit manual private research]
 ```
+
+Original-source verification happens before the editorial model call.
+The workflow does not rely on Google News redirect links or job boards for
+automatic public news. Ambiguous delivery outcomes are held for manual
+checking rather than retried blindly.
 
 ### LinkedIn Editorial Workflow
 
@@ -192,7 +213,8 @@ for public publication.
 | OpenAI API | Classification and editorial generation |
 | OpenAI Responses API | Advanced editorial generation |
 | Structured Outputs | Schema-constrained AI responses |
-| Feedparser | RSS processing |
+| Feedparser | RSS discovery |
+| Python HTMLParser, JSON and urllib | Original publisher publication metadata and HTTPS requests |
 | HTTPX | Publisher link checks and HTTP communication |
 | Certifi | HTTPS certificate verification |
 | Pillow | Branded infographic rendering |
@@ -210,36 +232,50 @@ for the current implementation.
 
 ## Publication Freshness Policy
 
-The public intelligence system applies a maximum article
-age of 72 hours.
+A recent RSS timestamp is a discovery hint, not proof of a recent article.
+Before an automatic publication candidate reaches OpenAI, the system loads
+its original publisher page over verified HTTPS and checks explicit
+publication metadata such as `article:published_time`, Article JSON-LD
+`datePublished`, or a semantic publication-time element.
+
+Direct sources currently enabled for automatic news discovery:
+
+| Publisher | Feed |
+|---|---|
+| TechCrunch | [AI feed](https://techcrunch.com/category/artificial-intelligence/feed/) |
+| TechCabal | [Publisher feed](https://techcabal.com/feed/) |
+| Disrupt Africa | [Publisher feed](https://disruptafrica.com/feed/) |
+| Hugging Face | [Blog feed](https://huggingface.co/blog/feed.xml) |
 
 | Condition | System behaviour |
 |---|---|
-| Publication within the past 72 hours | Eligible for further processing |
-| Publication older than 72 hours | Rejected |
-| Missing publication date | Rejected |
-| Future publication date | Rejected |
-| Old publication with a recent update | Rejected based on original publication date |
-| Updated date without an original publication date | Rejected |
-| Previously processed article | Skipped when a stored fingerprint matches |
+| Supported original publication within the previous 72 hours | Eligible for editorial analysis |
+| Publication older than 72 hours, or in the future | Rejected |
+| Original publication date missing or invalid | Rejected |
+| Old publication with a recent modification, RSS or discovery date | Rejected |
+| Conflicting original dates or dated article URL | Rejected |
+| Unavailable publisher, unexpected redirect or untrusted host | Skipped |
+| Previously processed fingerprint | Skipped |
 
-Google News discovery queries use the `when:3d` filter.
+The displayed date is the publisher-reported original publication date
+expressed in West Africa Time (WAT). The date is shown as plain text,
+without a calendar icon. It is not the discovery date or the date an
+underlying event occurred. Publisher-local dates may differ from WAT
+around midnight.
 
-Direct RSS feeds are additionally filtered using their
-reported publication timestamps.
+The free `--verify-sources` diagnostic respects existing processing history.
+It can return zero new candidates even when the feeds are healthy. The
+wider `--feeds-only` diagnostic checks discovery feeds without establishing
+original-source freshness and never publishes.
 
-The newest eligible articles within each feed are
-prioritised while maintaining topic rotation across
-the monitored content categories.
+Original-date verification is conservative, not a guarantee of factual
+accuracy. Some recent pages may omit or misstate publication metadata;
+a newly published retrospective article may discuss old events. A
+publisher-date check alone cannot establish that an opportunity is open,
+that applicants are eligible, or that a job or training deadline is valid.
+The model is instructed not to misrepresent recycled stories as new.
 
-The freshness policy applies to news, jobs, training,
-commercial opportunities, grants and other public
-intelligence categories.
-
-The three-day limit concerns the reported publication
-date. It does not independently establish the accuracy
-of the publisher's metadata, the date an event occurred
-or the expiry date of an opportunity.
+See [Publisher freshness](docs/publisher-freshness.md).
 
 ## Duplicate Detection and Persistent History
 
@@ -303,7 +339,9 @@ Existing SHA-256 identifiers remain compatible with
 the updated duplicate detection implementation.
 
 Successfully delivered content is recorded after
-Telegram confirms the request.
+Telegram confirms the request. An ambiguous send is held by fingerprint
+to avoid blindly resending a message whose confirmation may have been lost.
+A hold is not proof of successful delivery.
 
 Rejected content is recorded using URL identifiers
 without globally suppressing every article with
@@ -349,6 +387,7 @@ workflow.
 |---|---|
 | Public Telegram intelligence | `openai_model` |
 | LinkedIn editorial system | `linkedin_model` |
+| Optional local OpenAI web research | `web_search_model` |
 
 Example configuration:
 
@@ -383,9 +422,22 @@ Agentic AI Africa Intelligence/
 │
 ├── tests/
 │   ├── test_bot.py
-│   └── test_freshness_dedupe.py
+│   ├── test_freshness_dedupe.py
+│   ├── test_google_jobs.py
+│   ├── test_runtime_reliability.py
+│   ├── test_source_freshness.py
+│   └── test_web_discovery.py
+│
+├── docs/
+│   ├── publisher-freshness.md
+│   ├── google-jobs.md
+│   └── runtime-reliability.md
 │
 ├── script.py
+├── source_freshness.py
+├── web_discovery.py
+├── google_jobs.py
+├── evaluate_editor.py
 ├── review_base.py
 ├── linkedin_drafts.py
 ├── requirements.txt
@@ -483,7 +535,7 @@ telegram_channel_username=@YOUR_PUBLIC_CHANNEL
 openai_api_key=YOUR_OPENAI_API_KEY
 openai_model=gpt-4o-mini
 
-max_items_per_run=5
+max_items_per_run=3
 
 telegram_review_channel=
 
@@ -500,22 +552,12 @@ Never expose or commit actual API credentials.
 
 ## Telegram Intelligence System
 
-Application:
-
-```text
-script.py
-```
-
-Editorial prompt:
-
-```text
-prompts/ai_tracker.txt
-```
+Application: `script.py`. Editorial prompt: `prompts/ai_tracker.txt`.
 
 ### Run Python Syntax Validation
 
 ```bash
-python3 -m py_compile script.py
+python3 -m py_compile script.py source_freshness.py web_discovery.py google_jobs.py
 ```
 
 ### Run Offline Tests
@@ -524,35 +566,38 @@ python3 -m py_compile script.py
 python3 -m unittest discover -s tests -v
 ```
 
-The current public intelligence test suite contains
-26 offline tests.
+The public intelligence suite contains 109 offline tests. The tests mock
+live services and do not make OpenAI, SerpApi or Telegram requests.
 
-No live OpenAI or Telegram API calls are required
-for these tests.
+### Verify Original Publisher Dates (Free)
 
-### Check RSS Feeds
+```bash
+python3 script.py --verify-sources
+```
+
+This diagnostic checks direct feeds, deduplication and original publisher
+publication metadata. It prints eligible new candidates with their source
+dates and links. It makes no OpenAI or SerpApi calls, writes no processing
+history and sends no Telegram messages.
+
+To inspect the wider discovery feeds for connectivity only:
 
 ```bash
 python3 script.py --feeds-only
 ```
 
-Checks RSS availability, publication freshness,
-relevance filtering and persistent duplicate history.
-
-Displays a limited number of eligible candidate
-headlines.
-
-No OpenAI generation or Telegram publication occurs.
+These RSS findings are unverified discovery candidates, not ready-to-publish
+articles.
 
 ### Test Telegram Connectivity
 
 ```bash
-python3 script.py --test
+python3 script.py --test-review
 ```
 
-Sends a test message to the configured public channel.
-
-No OpenAI generation request is made.
+Sends a test message to the configured private review channel without a
+model call. The separate `--test` command sends a single public-channel
+connectivity message; use it only intentionally.
 
 ### Preview Intelligence Summaries
 
@@ -560,13 +605,19 @@ No OpenAI generation request is made.
 python3 script.py --dry-run
 ```
 
-Analyses up to three eligible candidates while
-respecting existing processing history.
-
-The preview does not publish to Telegram or
-modify persistent processing history.
-
+Analyses up to three eligible new candidates, respecting the existing
+processing history. No Telegram messages or history writes occur.
 OpenAI API charges may apply.
+
+### Preview Privately on Telegram
+
+```bash
+python3 script.py --review-preview
+```
+
+Analyses up to three eligible new candidates and sends the previews only to
+the validated private review channel. OpenAI API charges may apply. The
+processing history is not modified.
 
 ### Run One Processing Cycle
 
@@ -574,61 +625,33 @@ OpenAI API charges may apply.
 python3 script.py --once
 ```
 
-Collects RSS updates, applies publication freshness
-and duplicate checks, classifies relevant content,
-publishes accepted items and updates local history.
+An intentional live run verifies original publisher dates, checks duplicates,
+analyses eligible content, publishes accepted news or sends private review
+items, and updates local history. The local analysis cap is configured by
+`max_items_per_run`; the GitHub Actions workflow enforces three.
 
-The example configuration allows a maximum of
-five AI analyses per cycle.
+Running `python3 script.py` without a mode now prints usage guidance and
+exits; continuous local polling is disabled. Avoid a live local publisher
+while GitHub Actions is publishing, because separate histories can cause
+duplicate delivery.
 
-Five analyses do not guarantee five published posts.
+## Public Intelligence Editorial Review
 
-### Run Continuously
+Configure `telegram_review_channel` with a separate, validated private
+Telegram channel. Job, training, grant/fellowship and business-opportunity
+categories require private review and are held if the review destination
+is unavailable. Optional web-research candidates also require private
+review. Funding/investment news, AI governance and public-sector AI
+developments are routed privately when a valid review channel is configured.
 
-```bash
-python3 script.py
-```
+Other eligible news can be published automatically. A private message is
+not public approval; the editor must independently verify facts,
+eligibility, deadlines, and application links before sharing.
 
-Runs a processing cycle and waits 30 minutes
-after each completed cycle.
-
-Press Ctrl+C to stop.
-
-Avoid running a live local publisher at the
-same time as the GitHub Actions publisher.
-
-Separate local and cloud execution can lead
-to duplicate publication.
-
-## Optional Public Intelligence Review
-
-Configure `telegram_review_channel` with a separate
-private Telegram channel if selected categories
-require human review.
-
-Review categories include:
-
-- Jobs
-- Training
-- Grants and fellowships
-- Business opportunities
-- Funding and investment news
-- AI governance
-- Public-sector AI developments
-
-Other accepted content continues to publish
-automatically.
-
-Leave the optional review destination blank
-if automatic public publication is preferred.
-
-This setting is separate from
-`linkedin_review_chat_id`.
-
-Private review delivery is recorded as processed.
-
-Manual review and subsequent public sharing
-remain the responsibility of the editor.
+The local review destination can fall back to `linkedin_review_chat_id`.
+The review channel must be distinct from the public channel. Live private
+review delivery is recorded as processed; preview and connectivity tests
+do not modify history.
 
 ## LinkedIn Editorial System
 
@@ -902,6 +925,7 @@ Settings → Secrets and variables → Actions → Secrets
 | TELEGRAM_BOT_TOKEN | Telegram bot authentication |
 | OPENAI_API_KEY | OpenAI API authentication |
 | LINKEDIN_REVIEW_CHAT_ID | Private editorial destination |
+| TELEGRAM_REVIEW_CHAT_ID | Optional private intelligence review destination; falls back to the LinkedIn review secret when configured |
 
 Never include actual credentials in workflow
 source code or public repository files.
@@ -915,7 +939,8 @@ source code or public repository files.
 | OPENAI_MODEL | Public intelligence model |
 | LINKEDIN_MODEL | Editorial model, when mapped in its workflow |
 | ENABLE_SCHEDULE | Enable public intelligence scheduling |
-| ENABLE_LINKEDIN_DRAFTS | Enable editorial scheduling |
+| ENABLE_LINKEDIN_DRAFTS | Separate editorial scheduling; keep false unless deliberately enabling paid draft generation |
+| ENABLE_WEB_SEARCH / ENABLE_GOOGLE_JOBS | Legacy optional discovery switches; keep false. No longer used by the public workflow |
 
 The editorial workflow can configure its own model
 using the following environment mapping:
@@ -929,62 +954,49 @@ configured OpenAI API account.
 
 ## Public Intelligence Automation
 
-Workflow:
-
-```text
-.github/workflows/agentic-ai.yml
-```
-
-Schedule:
+Workflow: `.github/workflows/agentic-ai.yml`.
 
 ```yaml
-cron: '7,37 * * * *'
+cron: '15 8 * * 1,3,5'
 ```
 
-The workflow is scheduled twice per hour.
+| Day | Target time (Nigeria — WAT, UTC+1) |
+|---|---|
+| Monday | 9:15 AM |
+| Wednesday | 9:15 AM |
+| Friday | 9:15 AM |
 
-Each run performs one RSS processing cycle.
+Each scheduled run performs one publisher-verified news cycle with at most
+three AI editorial analyses. No paid OpenAI web search or SerpApi discovery
+is performed by this workflow, even on a manual publish run. GitHub's
+schedule is a target, not a guaranteed delivery time. There may be no posts
+if no suitable new article passes the checks.
 
 ### Manual Workflow Modes
 
-| Mode | Behaviour |
-|---|---|
-| offline | Syntax checks and offline tests only |
-| publish | Tests, history validation and one live RSS publishing cycle |
+| Mode | Behaviour | Paid AI requests |
+|---|---|---|
+| `offline` (default) | Syntax checks and offline regression tests | No |
+| `telegram-test` | One private Telegram connectivity test | No |
+| `preview` | Original publisher-date check; logs counts, no publication/history writes | No |
+| `publish` | Tests, history validation and one live publisher-verified cycle | Up to 3 |
 
-The default manual mode is `offline`.
+During live execution, the workflow checks out the latest default branch,
+installs dependencies, runs tests, validates existing hash-only history,
+verifies original publisher dates, analyses eligible new items, and routes
+accepted messages. It merges newly recorded IDs into remote history without
+force-pushing. Missing or invalid history blocks live publication.
 
-Use the offline mode to validate code changes
-before executing live publication.
+### Enable or Pause Scheduling
 
-During scheduled execution, the workflow:
+Under GitHub Settings → Secrets and variables → Actions → Variables, set
+`ENABLE_SCHEDULE=true` only after successful validation. Set it to
+`false` to pause automatic runs. This does not prevent intentional manual
+publish runs.
 
-1. Checks out the latest default branch.
-2. Configures Python.
-3. Installs dependencies.
-4. Runs offline tests.
-5. Validates existing processing history.
-6. Executes one RSS cycle.
-7. Merges new processing IDs with remote history.
-8. Persists the merged identifiers to GitHub.
-
-The history commit requires compatible repository
-write permissions.
-
-### Enable Scheduling
-
-```text
-ENABLE_SCHEDULE=true
-```
-
-### Pause Scheduling
-
-```text
-ENABLE_SCHEDULE=false
-```
-
-Pausing scheduled execution does not prevent an
-explicit manually requested publish run.
+Keep `ENABLE_WEB_SEARCH=false`, `ENABLE_GOOGLE_JOBS=false` and
+`ENABLE_LINKEDIN_DRAFTS=false` when conserving credits. The commercial
+platform is not connected to this publisher.
 
 ## LinkedIn Editorial Automation
 
@@ -1015,7 +1027,7 @@ Manual execution modes:
 The editorial workflow maintains a separate
 duplicate history.
 
-Enable scheduling:
+The separate editorial schedule is opt-in. It is currently intended to remain paused for cost control. To deliberately re-enable scheduled paid draft generation:
 
 ```text
 ENABLE_LINKEDIN_DRAFTS=true
@@ -1099,35 +1111,22 @@ The project uses Python's `unittest` framework.
 
 | Test file | Coverage |
 |---|---|
-| test_bot.py | Core application and delivery behaviour |
-| test_freshness_dedupe.py | Publication freshness and duplicate detection |
+| test_bot.py | Core application, message formatting and delivery |
+| test_freshness_dedupe.py | RSS publication hints and persistent duplicate detection |
+| test_source_freshness.py | Original publisher metadata, stale-date rejection, no-spend paths and schedule |
+| test_web_discovery.py | Optional private web research, validation, and review routing |
+| test_google_jobs.py | Optional job discovery, result quality and private routing |
+| test_runtime_reliability.py | Throttling, retry control, uncertain delivery and history protection |
 
-The public intelligence test suite contains
-26 offline tests.
+The unified suite contains 109 offline tests, covering the 72-hour freshness
+boundary, original vs modification dates, stale/future/missing/conflicting
+metadata, untrusted redirects, canonical URL checks, duplicate fingerprints,
+strict response schemas, HTML-safe Telegram formatting, plain-text source
+dates, explicit deadlines, geographic eligibility, private-only opportunity
+routing, bounded provider calls and ambiguous-delivery holds.
 
-Testing covers:
-
-- Freshness boundary at exactly 72 hours
-- Rejection of stale and future-dated articles
-- Missing publication timestamps
-- Separation of publication and update timestamps
-- URL tracking parameter normalisation
-- Compatibility with existing history hashes
-- Exact headline and cross-publisher fingerprints
-- Preservation of distinct entities and amounts
-- Syndicated summary detection
-- Persistent hash-only history
-- Duplicate prevention across processing cycles
-- Failed delivery handling
-- Optional private review routing
-- Content relevance and keyword boundaries
-- Structured LLM response validation
-- Telegram HTML escaping
-- Job-specific location formatting
-
-The editorial system also includes independent
-offline self-tests covering content, evidence
-and infographic generation.
+The separate editorial system includes offline self-tests for content,
+evidence and infographic generation.
 
 ### Demonstrated Development Milestones
 
@@ -1145,10 +1144,12 @@ The project has demonstrated:
 - Local virtual environment recreation
 - Automated regression testing
 
-The 26 public intelligence tests passed during
-local testing on 30 December 2026.
-
-The editorial self-tests also passed.
+The 108-test publisher-freshness update passed locally on 1 January 2027.
+A read-only live diagnostic on that date found eight RSS candidates and
+accepted five after publisher-date checks: two publisher requests were
+unavailable and one dated URL conflicted with publication metadata.
+The 109-test suite additionally checks that Telegram's publication date
+is displayed without a calendar emoji. Earlier editorial self-tests also passed.
 
 These results demonstrate tested functionality
 under the evaluated conditions.
@@ -1184,42 +1185,33 @@ generation and human editorial oversight.
 
 ## Cost Management
 
-The public intelligence workflow uses a configurable
-maximum number of AI analyses per cycle.
+Automatic Telegram cycles are limited to three scheduled runs weekly, with
+at most three editorial AI analyses in each run:
 
-With five analyses per cycle and 48 scheduled
-cycles per full day, the theoretical maximum is:
+| Metric | Scheduled maximum |
+|---|---:|
+| Runs per week | 3 |
+| Analyses per run | 3 |
+| Analyses per week | 9 |
+| Analyses in a calendar month with 12–14 scheduled runs | 36–42 |
+| Paid OpenAI web-search requests in the public workflow | 0 |
+| SerpApi requests in the public workflow | 0 |
 
-- 240 candidate analyses per day
-- 7,200 candidate analyses over 30 days
+These are request limits, not a monetary spending guarantee. Actual usage
+depends on token consumption, model pricing, successful execution, and new
+eligible articles. Manual publication, optional research, previews and
+separate LinkedIn generation are additional to the scheduled maximum.
+Invalid or withheld model responses can still incur charges.
 
-Actual usage depends on available new content,
-duplicate filtering and successful execution.
+Original-source date checks, relevance filtering and duplicate checks
+precede paid editorial analysis. Offline unit tests, `--verify-sources`,
+`--feeds-only`, Telegram connectivity tests, saved editorial response replay
+and local infographic rendering do not incur OpenAI generation charges.
 
-Publication freshness and duplicate checks occur
-before AI classification to reduce repeated
-generation requests.
-
-The LinkedIn editorial workflow is scheduled
-twice weekly.
-
-Offline tests, saved response replay, local
-infographic rendering and saved preview delivery
-do not require additional OpenAI generation requests.
-
-Failed or withheld generations may still incur charges.
-
-Monitor OpenAI API usage:
-
-https://platform.openai.com/usage
-
-API billing is separate from ChatGPT
-subscriptions and GitHub hosting.
-
-Configure appropriate budgets and alerts.
-
-Application-level limits do not guarantee
-a fixed monetary spending limit.
+Monitor [OpenAI API usage](https://platform.openai.com/usage) and review the
+provider's billing settings and budgets. API billing is separate from
+ChatGPT subscriptions. Leave optional paid research and automatic LinkedIn
+draft generation disabled unless needed.
 
 ## Security and Responsible AI
 
@@ -1250,11 +1242,13 @@ Implemented safeguards include:
 - Configured RSS source lists
 - Structured AI responses
 - URL validation
-- Publication timestamp filtering
+- Original publisher publication metadata checks before model calls
+- Bounded allowlisted publisher requests and redirect validation
 - Persistent duplicate detection
 - Atomic local history replacement
 - Cloud history merging and push retries
 - Public workflow concurrency control
+- Bounded read-only Telegram retries, uncertain-delivery holds, and no automatic message-send retry
 - Supporting excerpt checks
 - Private editorial review
 - Disabled automatic OpenAI retries
@@ -1277,17 +1271,18 @@ its contents from earlier Git commits.
 
 ## Data Quality and Limitations
 
-- The public intelligence system primarily analyses
-  RSS summaries and discovery feeds.
+- The public intelligence system uses direct-publisher RSS summaries
+  for editorial content and original publisher metadata for date checks.
 
-- The 72-hour rule relies on publisher-supplied
-  publication metadata.
+- The 72-hour rule uses original publisher-supplied metadata rather than
+  the RSS date. Metadata can still be missing or incorrect.
 
-- Undated articles are intentionally excluded,
-  which can reduce coverage of legitimate content.
+- Undated, stale, conflicting or inaccessible articles are excluded,
+  which reduces coverage. Some legitimate content can be missed; zero posts
+  in a cycle is preferable to unreliable publication.
 
-- A recent article can report an older event or
-  an expired opportunity.
+- A recent article can report an older event or an expired opportunity.
+  Date verification does not constitute full-article fact-checking.
 
 - The editorial system checks supplied source
   evidence but does not independently verify
@@ -1374,8 +1369,10 @@ reviewed before commercial distribution.
 - Enterprise document intelligence
 - Integration with business information systems
 
-These areas represent future development objectives
-and are not claimed as implemented functionality.
+These areas represent future development objectives and are not claimed
+as implemented functionality. The separate private commercial platform is
+on hold; current development focuses on the public portfolio and reliable
+Telegram intelligence.
 
 ## About Agentic AI Africa
 
@@ -1408,101 +1405,64 @@ capabilities and support responsible enterprise AI adoption.
 
 - Telegram: https://t.me/AgenticAIAfrica
 - LinkedIn: https://www.linkedin.com/company/agenticaiafrica/
-## Optional live web research (editorial review)
 
-Agentic AI Africa Intelligence uses a hybrid discovery pipeline: RSS monitoring
-continues unchanged, with optional OpenAI-powered web research for AI engineering,
+## Optional Live Web Research (Manual Editorial Review)
+
+Optional OpenAI-powered web discovery remains available for AI engineering,
 African AI developments, jobs, training, grants and related opportunities.
-The web module uses curated source allowlists, consulted-URL checks, bounded
-requests, a shared editorial analysis cap and the existing persistent history.
+The public GitHub Actions workflow does not invoke it. Discovery uses
+curated source allowlists, consulted-URL checks, bounded requests and
+editorial review.
 
 | Source | Freshness policy | Distribution |
 |---|---|---|
-| RSS | Original feed publication timestamp within 72 hours | Existing editorial rules |
-| Web news and engineering | Today or preceding two calendar days (publication date reported by source) | Private review |
-| Web jobs | Employer's original Greenhouse publication date no more than seven calendar days old | Private review |
-| Web training and opportunities | Source-reported publication date no more than seven calendar days old, with reported availability | Private review |
+| Automatic direct-publisher RSS | Original article metadata within 72 hours, not RSS timestamp alone | Editorial routing |
+| Manual web news and engineering | Today or preceding two calendar days, source-reported | Private review |
+| Manual web jobs | Employer's original Greenhouse publication within seven calendar days | Private review |
+| Manual web training and opportunities | Source-reported publication within seven calendar days and reported availability | Private review |
 
-An expired explicit deadline is rejected. Unknown deadlines are not inferred.
-The date of discovery, page update, or RSS syndication is not proof of the
-original posting date. Web discovery is not a guarantee of accuracy, employer
-eligibility or continued availability. Job verification in this version is
-limited to Greenhouse employer records. Other web research is model-reported
-evidence requiring source review. No automated LinkedIn publication is performed.
+An expired explicit deadline is rejected. Unknown deadlines are not
+inferred. Web-search evidence is not a guarantee of accuracy, eligibility
+or continued availability; an editor must verify the original sources.
 
-### Local validation and previews
+Optional paid local research commands:
 
 ```bash
-python -m pip install -r requirements.txt
-python -m py_compile script.py web_discovery.py
-python -m unittest discover -s tests -v
-python script.py --feeds-only
-python script.py --dry-run --web-search --web-only --web-topic agentic_ai
-python script.py --dry-run --web-search --web-only --web-topic job
+python3 script.py --dry-run --web-search --web-only --web-topic agentic_ai
+python3 script.py --dry-run --web-search --web-only --web-topic job
+python3 script.py --review-preview --web-search --web-only --web-topic agentic_ai
 ```
 
-Offline tests do not use API credits. Live previews use OpenAI credits but send
-no Telegram messages and do not update processing history. To test private
-delivery without modifying history:
+The first two commands print local previews; the third sends a private
+editorial preview. They may incur OpenAI API charges and do not modify
+processing history. The default scheduled workflow and its free `preview`
+mode never run these commands.
 
-```bash
-python script.py --test-review
-python script.py --review-preview --web-search --web-only --web-topic agentic_ai
-```
-
-`--test` sends a single public connectivity test. Review destinations must be
-separate private Telegram channels. New web candidates always require private
-review; opportunities are held when no usable private destination is configured.
-If optional web discovery fails, RSS continues. Failed private deliveries are not
-recorded as delivered. Successful scheduled review deliveries share the same
-persistent duplicate history as public messages; manual approval/publication
-is not an automatic subsequent step.
-
-### GitHub Actions configuration
-
-| Setting | Type | Purpose |
-|---|---|---|
-| OPENAI_API_KEY | Secret | OpenAI authentication |
-| TELEGRAM_BOT_TOKEN | Secret | Bot authentication |
-| TELEGRAM_REVIEW_CHAT_ID | Secret | Private editorial review destination (falls back to LINKEDIN_REVIEW_CHAT_ID if configured) |
-| TELEGRAM_CHANNEL_USERNAME | Variable | Public Telegram destination |
-| OPENAI_MODEL | Variable | Editorial classifier |
-| WEB_SEARCH_MODEL | Variable | Research model; defaults to gpt-6.2-sol |
-| ENABLE_WEB_SEARCH | Variable | Optional live web discovery, disabled unless exactly true |
-| ENABLE_SCHEDULE | Variable | Existing scheduled RSS publication control |
-
-The scheduled RSS cycle remains twice hourly. Opt-in web research is scheduled
-at minute 07 only (one rotating topic per invocation), and manual publish runs
-may also search if enabled. Per invocation, web discovery is limited to one
-Responses request, four built-in tool calls, up to eight discovery candidates, at most three accepted records and at most four employer API checks, a
-bounded timeout and the existing shared editorial analysis limit. These are
-request controls, not a guarantee of monetary cost. Manual offline mode does
-not make AI or Telegram calls; manual preview is paid and writes no history or
-messages. Candidate content from the preview is not emitted into public workflow
-logs. Use local previews to inspect details.
-
-The public repository contains implementation code and hash-only processing
-history. Keep credentials, private review artifacts, database exports, raw
-candidate evidence and customer data outside the public repository. The private
-commercial intelligence system and database are not connected to this bot.
-
+Web discovery has a bounded Responses request and tool-call budget.
+Availability, eligibility and original job publication dates are checked
+conservatively; Greenhouse verification is limited to supported employer
+records. Other web findings need independent source review. Set
+`web_search_model` locally if deliberately using the feature. No web
+candidate is automatically posted to the public channel.
 
 ## Google Jobs Discovery
 
-Optional Google Jobs integration through SerpApi extends
-career opportunity discovery beyond RSS and general web search.
+Optional Google Jobs integration through SerpApi provides manual career
+research beyond direct-publisher RSS news. The public workflow does not
+invoke it.
 
-Features include:
+Features include career-focused query categories, search-index age filtering,
+employer and application-link consistency screening, optional private
+Telegram review, and retained scheduled-mode duplicate controls for a
+possible future integration. Manual runs consume SerpApi quota; standard
+manual previews do not persist candidate or slot hashes.
 
-- Rotating career-focused search categories.
-- Reported posting-age filtering.
-- Employer and application-link consistency screening.
-- Shared SHA-256 processing history.
-- Bounded scheduled search usage.
-- Private Telegram editorial review.
+Original publication dates, application availability and geographic
+eligibility require independent verification. Research leads are not
+automatically published. See [Google Jobs documentation](docs/google-jobs.md).
 
-Google Jobs research leads are not automatically published.
-Original publication dates, application availability and
-geographic eligibility require verification.
+## Further Documentation
 
-See [Google Jobs documentation](docs/google-jobs.md).
+- [Publisher freshness and reduced-cost schedule](docs/publisher-freshness.md)
+- [Runtime reliability and delivery failure handling](docs/runtime-reliability.md)
+- [Manual Google Jobs research](docs/google-jobs.md)

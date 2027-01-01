@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Choose offline tests, a private Telegram test, terminal preview or live publication
+        description: Choose offline tests, a private Telegram test, free source-date preview or live publication
         type: choice
         default: offline
         options:
@@ -14,8 +14,8 @@ on:
           - publish
 
   schedule:
-    - cron: '7 * * * *'
-    - cron: '37 * * * *'
+    # Monday, Wednesday and Friday at 09:15 WAT (08:15 UTC).
+    - cron: '15 8 * * 1,3,5'
 
 concurrency:
   group: agentic-ai-africa-publisher
@@ -56,7 +56,7 @@ jobs:
 
       - name: Run offline tests
         run: |
-          python -m py_compile script.py web_discovery.py google_jobs.py
+          python -m py_compile script.py source_freshness.py web_discovery.py google_jobs.py
           python -m unittest discover -s tests -v
 
       - name: Test private Telegram connectivity only
@@ -67,22 +67,17 @@ jobs:
           telegram_review_channel: ${{ secrets.TELEGRAM_REVIEW_CHAT_ID || secrets.LINKEDIN_REVIEW_CHAT_ID || vars.TELEGRAM_REVIEW_CHANNEL }}
         run: python script.py --test-review
 
-      - name: Preview web discovery (no Telegram or history writes)
+      - name: Preview publisher freshness (no paid API, Telegram or history writes)
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
-        env:
-          openai_api_key: ${{ secrets.OPENAI_API_KEY }}
-          openai_model: ${{ vars.OPENAI_MODEL }}
-          web_search_model: ${{ vars.WEB_SEARCH_MODEL }}
-          max_items_per_run: "3"
         run: |
           set -euo pipefail
-          preview_log="$(mktemp "$RUNNER_TEMP/web-preview.XXXXXX")"
+          preview_log="$(mktemp "$RUNNER_TEMP/source-preview.XXXXXX")"
           trap 'rm -f "$preview_log"' EXIT
-          if python script.py --dry-run --web-search --web-only >"$preview_log" 2>&1; then
-            grep -E 'Web research topic=|Cycle completed:' "$preview_log" || true
-            echo "Preview completed. Run locally to inspect candidate details."
+          if python script.py --verify-sources >"$preview_log" 2>&1; then
+            grep -E 'Original source check:|Publisher-date checked candidates:|No AI, Telegram or history writes\.' "$preview_log" || true
+            echo "Run --verify-sources locally to inspect individual links."
           else
-            echo "::error::Web preview failed. Run locally to diagnose."
+            echo "::error::Source preview failed. Run locally to diagnose."
             exit 1
           fi
 
@@ -132,39 +127,11 @@ jobs:
           telegram_review_channel: ${{ secrets.TELEGRAM_REVIEW_CHAT_ID || secrets.LINKEDIN_REVIEW_CHAT_ID || vars.TELEGRAM_REVIEW_CHANNEL }}
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           openai_model: ${{ vars.OPENAI_MODEL }}
-          web_search_model: ${{ vars.WEB_SEARCH_MODEL }}
-          ENABLE_WEB_SEARCH: ${{ vars.ENABLE_WEB_SEARCH == 'true' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 * * * *') }}
-          max_items_per_run: "5"
+          max_items_per_run: "3"
 
-        run: |
-          if [ "$ENABLE_WEB_SEARCH" = "true" ]; then
-            python script.py --once --web-search
-          else
-            python script.py --once
-          fi
-
-      - name: Discover Google Jobs for private editorial review
-        if: >-
-          (success() || failure()) &&
-          (steps.publish_cycle.outcome == 'success' || steps.publish_cycle.outcome == 'failure') &&
-          vars.ENABLE_GOOGLE_JOBS == 'true' &&
-          (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 * * * *')
-        env:
-          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
-          telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          telegram_channel_username: ${{ vars.TELEGRAM_CHANNEL_USERNAME }}
-          telegram_review_channel: ${{ secrets.TELEGRAM_REVIEW_CHAT_ID || secrets.LINKEDIN_REVIEW_CHAT_ID || vars.TELEGRAM_REVIEW_CHANNEL }}
-        run: |
-          # The discovery adapter emits only counts in scheduled mode.
-          # Keep unexpected exception details out of the public Actions log.
-          job_log="$(mktemp "$RUNNER_TEMP/google-jobs.XXXXXX")"
-          trap 'rm -f "$job_log"' EXIT
-          if python google_jobs.py --scheduled --send-review >"$job_log" 2>&1; then
-            grep -E '^(Google Jobs scheduled slot already reserved; no search request\.|Listings examined: [0-9]+$|Private research leads: [0-9]+$|Private messages sent: [0-9]+$)' "$job_log" || true
-            echo "Google Jobs private discovery completed."
-          else
-            echo "::warning::Google Jobs private discovery failed; inspect locally. The history merge still runs."
-          fi
+        # The automated workflow makes no paid discovery/search requests.
+        # Web and Google Jobs remain explicit, local private-review tools.
+        run: python script.py --once
 
       - name: Persist processed IDs without overwriting remote history
 

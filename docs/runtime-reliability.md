@@ -1,7 +1,9 @@
 # Runtime reliability and delivery failure handling
 
-The public RSS publisher, optional OpenAI web discovery and Google Jobs
-private review run in the existing serialized Actions workflow.
+The public publisher runs in the serialized GitHub Actions workflow on
+Monday, Wednesday and Friday at 09:15 WAT. Optional OpenAI web discovery
+and Google Jobs remain separate, manually invoked private research tools.
+See [Publisher freshness](publisher-freshness.md) for the current schedule.
 
 ## Telegram connection test
 
@@ -38,21 +40,21 @@ runner termination between sending and recording can still cause duplicates.
 
 ## RSS host pacing
 
-Google News feed requests are serialized per cycle, with at least one
+Google News feed requests (available for diagnostic RSS checks, not the automatic publication path) are serialized per cycle, with at least one
 second between starts. If the host returns HTTP 429, remaining Google News
 feeds are skipped for that cycle, while independent feeds can continue.
 No immediate retry storm is attempted. The cooldown is per cycle and is not
 a cross-run quota tracker; persistent provider rate limits may still require
 fewer feed requests or a longer schedule.
 
-## Independent discovery steps
+## Independent discovery and history persistence
 
-When the checked RSS publisher fails, Google Jobs may still run on its
-normal opted-in schedule. It validates its own private Telegram destination
-before spending a search slot. A failed history-validation step still
-prevents publication and subsequent discovery. The history merge runs after
-publisher success or failure. No credentials or private candidate contents
-are added to public logs or raw history.
+The automatic publication workflow does not run paid web discovery or
+Google Jobs, including on publisher failure. Manual local research remains
+available. When a live publisher step has run, the history merge attempts
+to preserve its new hashes whether that step succeeded or failed.
+No credentials or private candidate contents are added to public logs or
+raw history.
 
 If the history merge fails, investigate before repeating live publication.
 This is best-effort delivery, not a guaranteed exactly-once service.

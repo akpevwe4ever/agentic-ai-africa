@@ -6,7 +6,7 @@ AI-assisted RSS intelligence, opportunity monitoring
 and Telegram publishing.
 
 Features:
-- Strict 72-hour publication freshness
+- Publisher-checked original publication dates (72-hour maximum)
 - AI relevance filtering
 - Persistent duplicate detection
 - Tracking URL normalisation
@@ -60,6 +60,8 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
 import web_discovery
+import source_freshness
+from collections import Counter
 
 
 # =============================================================================
@@ -87,7 +89,7 @@ WEB_SEARCH_MODEL = os.getenv("web_search_model") or "gpt-6.2-sol"
 CHECK_INTERVAL = 30 * 60
 
 MAX_ITEMS_PER_RUN = int(
-    os.getenv("max_items_per_run") or "5"
+    os.getenv("max_items_per_run") or "3"
 )
 
 # Strict publication freshness.
@@ -1109,10 +1111,11 @@ class SecureRedirect(HTTPRedirectHandler):
     ):
 
         if not valid_link(newurl):
+            raise ValueError("Unsafe RSS redirect")
 
-            raise ValueError(
-                "Unsafe RSS redirect"
-            )
+        original_host = source_freshness.publisher_host(req.full_url)
+        if original_host and source_freshness.publisher_host(newurl) != original_host:
+            raise ValueError("Direct publisher feed redirected outside its domain")
 
         return super().redirect_request(
             req,
@@ -1147,7 +1150,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def fresh_publication(entry, max_age, now=None):
     """
-    Require an explicit original RSS publication date.
+    Require a recent RSS-reported publication date for discovery only.
 
     Reject:
     - Missing publication dates
@@ -1397,18 +1400,20 @@ class GoogleNewsGate:
             return read_feed(url, max_age, on_rate_limit=self.block)
 
 
-def fetch_new_items(processed):
+def fetch_rss_candidates(processed, feed_groups=None):
+
+    feed_groups = FEED_GROUPS if feed_groups is None else feed_groups
 
     # Rotate topic priorities every half-hour.
     slot = int(
         time.time() // CHECK_INTERVAL
     )
 
-    offset = slot % len(FEED_GROUPS)
+    offset = slot % len(feed_groups)
 
     groups = (
-        FEED_GROUPS[offset:]
-        + FEED_GROUPS[:offset]
+        feed_groups[offset:]
+        + feed_groups[:offset]
     )
 
     group_batches = []
@@ -1612,6 +1617,46 @@ def validate_analysis(result):
     return result
 
 
+# Only direct publisher feeds are eligible for automatic publication.
+# Google News, job aggregators and paid web research remain separate.
+def fetch_new_items(processed):
+    groups = [
+        (name, age, [url for url in urls if source_freshness.publisher_host(url)])
+        for name, age, urls in FEED_GROUPS
+    ]
+    groups = [group for group in groups if group[2]]
+    candidates = fetch_rss_candidates(processed, groups)
+    accepted = []
+    rejected = Counter()
+    # Fixed budget: no paid model calls and no more than 16 publisher checks.
+    # Group interleaving in the RSS collector retains African and global coverage.
+    total_checked = 0
+    for item in candidates:
+        if len(accepted) >= min(MAX_ITEMS_PER_RUN * 2, 12) or total_checked >= 16:
+            break
+        host = source_freshness.publisher_host(item["link"])
+        if not host:
+            rejected["untrusted_publisher"] += 1
+            continue
+        total_checked += 1
+        try:
+            stamp = source_freshness.verify_article(item["link"], SSL_CONTEXT, timeout=8)
+        except source_freshness.SourceRejected as exc:
+            rejected[str(exc)] += 1
+            continue
+        accepted.append(dict(
+            item,
+            source=host,
+            rss_reported_date=item.get("published"),
+            published=stamp.astimezone(ZoneInfo("Africa/Lagos")).date().isoformat(),
+            original_published_at=stamp.isoformat(),
+            original_date_checked=True,
+        ))
+    logging.info("Original source check: examined=%d accepted=%d rejected=%s",
+                 total_checked, len(accepted), dict(rejected))
+    return accepted
+
+
 # =============================================================================
 # 11. OPENAI INTELLIGENCE ANALYSIS
 # =============================================================================
@@ -1628,7 +1673,8 @@ async def analyze_with_ai(item, client, prompt):
                 {
                     "role": "system",
                     "content": (prompt + "\nEditorial date in Lagos: " +
-                                datetime.now(ZoneInfo("Africa/Lagos")).date().isoformat()),
+                                datetime.now(ZoneInfo("Africa/Lagos")).date().isoformat() +
+                                "\nThe RSS-reported date is only a discovery hint. The publisher publication date is not the event date. Reject recycled stories without a supported new development; never present an older event as new merely because of a newer publication date."),
                 },
                 {
                     "role": "user",
@@ -1741,8 +1787,12 @@ def format_message(item, analysis, review=False):
 
     web = item.get("discovery_method") == "web_search"
     if item.get("published"):
-        date_label = "Source date" if web else "RSS date"
-        lines.append(f"<i>📅 {date_label}: {escape(item['published'])}</i>")
+        date_label = (
+            "Source date (unverified)" if web else
+            "Publisher publication date (WAT)" if item.get("original_date_checked") else
+            "RSS date (unverified)"
+        )
+        lines.append(f"<i>{date_label}: {escape(item['published'])}</i>")
 
     if web:
         lines.append("<i>Discovery: Web search — private review</i>")
@@ -1801,7 +1851,10 @@ def format_message(item, analysis, review=False):
         "",
         f'🔗 <a href="{safe_link}">{label}</a>',
         ("<i>AI-assisted web research. Confirm details at the source.</i>"
-         if web else "<i>AI-assisted RSS summary. Confirm details at the source.</i>"),
+         if web else
+         "<i>Publisher date checked. AI-assisted summary; confirm details at the source.</i>"
+         if item.get("original_date_checked") else
+         "<i>AI-assisted RSS summary. Confirm details at the source.</i>"),
         "⚡ <i>Agentic AI Africa Intelligence</i>",
     ])
 
@@ -2225,6 +2278,8 @@ async def main():
         help="Run one cycle then exit",
     )
 
+    mode.add_argument("--verify-sources", action="store_true",
+                      help="Check publisher dates without AI, Telegram or history writes")
     mode.add_argument("--test-review", action="store_true",
                       help="Send one private Telegram connectivity test; no AI")
     mode.add_argument("--review-preview", action="store_true",
@@ -2240,10 +2295,18 @@ async def main():
         parser.error("--web-only requires --web-search and a preview mode")
     if args.web_topic and not args.web_search:
         parser.error("--web-topic requires --web-search")
-    if args.web_search and (args.test or args.test_review or args.feeds_only or not (preview or args.once)):
+    if args.web_search and (args.test or args.test_review or args.feeds_only or args.verify_sources or not (preview or args.once)):
         parser.error("--web-search requires --once, --dry-run or --review-preview")
 
-    # RSS-only connectivity test.
+    if args.verify_sources:
+        items = await asyncio.to_thread(fetch_new_items, load_processed_links(migrate=False))
+        for item in items:
+            print(f'{item["published"]} | {item["title"]} | {item["link"]}')
+        print(f"Publisher-date checked candidates: {len(items)}")
+        print("No AI, Telegram or history writes.")
+        return
+
+    # RSS-only connectivity test; not a publication readiness check.
     if args.feeds_only:
 
         processed = load_processed_links(
@@ -2251,10 +2314,11 @@ async def main():
         )
 
         items = await asyncio.to_thread(
-            fetch_new_items,
+            fetch_rss_candidates,
             processed,
         )
 
+        print("RSS connectivity only; original publication dates NOT checked.")
         for item in items[:10]:
 
             print(
@@ -2262,6 +2326,9 @@ async def main():
             )
 
         return
+
+    if not (args.once or args.dry_run or args.review_preview or args.test or args.test_review):
+        parser.error("Choose --once for one intentional live cycle, or --verify-sources for a free date check.")
 
     # Telegram configuration.
     token = os.getenv(
@@ -2413,36 +2480,12 @@ async def main():
             MAX_ITEMS_PER_RUN,
         )
 
-        while not stop.is_set():
-
+        if not stop.is_set():
             await process_feeds(
-                token,
-                channel,
-                review_channel,
-                client,
-                prompt,
-                processed,
-                stop,
-                preview,
-                web_search=args.web_search,
-                web_only=args.web_only,
-                web_topic=args.web_topic,
-                preview_to_review=args.review_preview,
+                token, channel, review_channel, client, prompt, processed,
+                stop, preview, web_search=args.web_search, web_only=args.web_only,
+                web_topic=args.web_topic, preview_to_review=args.review_preview,
             )
-
-            if args.once or preview:
-                break
-
-            try:
-
-                await asyncio.wait_for(
-                    stop.wait(),
-                    timeout=CHECK_INTERVAL,
-                )
-
-            except asyncio.TimeoutError:
-
-                pass
 
     logging.info(
         "Agentic AI Africa stopped."

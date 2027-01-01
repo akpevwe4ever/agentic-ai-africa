@@ -1,9 +1,8 @@
-# Google Jobs research and scheduled private review
-
-Optional Google Jobs discovery via SerpApi complements RSS and OpenAI web
-research. The original publisher is unchanged; the existing serialized
-GitHub Actions workflow runs the job adapter separately and merges shared
-SHA-256 history after both sources have finished, including when the RSS publisher fails.
+# Optional Google Jobs discovery via SerpApi complements the public publisher
+and OpenAI web research. The public GitHub Actions workflow no longer invokes
+this adapter, even if an old ENABLE_GOOGLE_JOBS variable is true. Run it only
+when deliberately researching career opportunities. Every live search can
+consume SerpApi quota; no lead is automatically published.
 
 ## Local preview (no history writes)
 
@@ -13,7 +12,7 @@ SHA-256 history after both sources have finished, including when the RSS publish
 
 Query choices: data, ai, remote, bi, engineering, agents. Manual previews
 use one search per execution and may return repeated leads. They count
-against the SerpApi account quota separately from scheduled searches.
+against the SerpApi account quota.
 The adapter accepts SERPAPI_API_KEY from the environment or prompts for
 a hidden key. Never commit credentials. No new packages are required.
 
@@ -21,31 +20,19 @@ The send-review option resolves both Telegram destinations and requires
 a distinct private channel without public usernames. It never publishes
 to the public channel or LinkedIn.
 
-## GitHub Actions configuration
+## Scheduling status and cost
 
-1. Add SERPAPI_API_KEY as an Actions repository **secret**, not a variable.
-2. Set the Actions repository **variable** ENABLE_GOOGLE_JOBS to false while
-   validating the workflow in offline mode.
-3. Confirm the existing private Telegram destination is correctly configured.
-4. Set ENABLE_GOOGLE_JOBS to true when ready, then run the publish workflow
-   or wait for the existing minute-07 scheduled cycle (ENABLE_SCHEDULE true).
-   Publish mode also runs the normal RSS publisher and can send live news.
+Google Jobs is intentionally disconnected from the automatic publication
+workflow. Keep ENABLE_GOOGLE_JOBS=false if that legacy repository variable
+still exists. The regular public Telegram run uses only direct-publisher
+news and at most three editorial analyses; see [Publisher freshness](publisher-freshness.md).
 
-Scheduled Google Jobs discovery checks the current UTC four-hour slot:
-one reserved attempt per slot, up to six/day or 186 in a 31-day month
-when shared history is successfully preserved. The six query categories
-rotate in fixed order. No interactive credential prompt is allowed in
-scheduled mode. Missing review permissions, a missing secret, or a
-missing/invalid history stops the adapter. HTTP failures count as reserved
-attempts; no automatic retries in that slot. Manual previews are outside
-this budget; monitor the provider's actual account quota.
-
-The workflow keeps only counts in public Actions logs and runs the existing
-history merge after the job step. If the history commit/push fails, stop and
-investigate before retrying. GitHub cancellations, connectivity failures,
-concurrent local publishing or lost history can undermine duplicate and
-budget controls. Do not run scheduled mode from a separate local checkout
-against the same delivery channel. GitHub scheduling is not an SLA.
+The adapter retains its advanced `--scheduled` implementation for future
+explicit integration. It reserves a UTC four-hour search slot before spending
+a request, checks shared history, and rotates topics. No workflow currently
+calls it. Do not use this mode from a separate local checkout against the
+same history or delivery channel. Ordinary manual previews do not reserve
+or persist search-slot or candidate fingerprints.
 
 ## Quality controls
 
@@ -60,13 +47,13 @@ against the same delivery channel. GitHub scheduling is not an SLA.
   organization, a recent original publication date and no known expired
   deadline. Other listings retain unverified original dates.
 - At most three leads per invocation, and at most three direct API checks.
-- Shared URL fingerprints prevent repeats when the selected canonical URL
+- In the retained scheduled mode, shared URL fingerprints prevent repeats when the selected canonical URL
   is already present in RSS, web research or Google Jobs history.
   Google Jobs also records a normalized company/title/location identity
   and available provider job ID. Different URLs and changed identities
   for the same vacancy can evade these checks. Generic titles alone are
   not used as job identities.
-- Candidate IDs are persisted after confirmed private delivery, or held
+- In the retained scheduled mode, candidate IDs are persisted after confirmed private delivery, or held
   after an ambiguous delivery failure to avoid automatic duplicate sends.
   A search-slot hash is reserved before the search. Only SHA-256 values are
   written to public history; candidate contents remain out of public logs.

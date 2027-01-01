@@ -42,6 +42,13 @@ class BotTests(unittest.TestCase):
         self.assertIn("&lt;launches&gt;", rendered)
         self.assertIn("Example &amp; News", rendered)
 
+    def test_publication_date_uses_plain_text_without_calendar_icon(self):
+        item = dict(sample(), published="2026-12-31", original_date_checked=True)
+        rendered = script.format_message(item, result())
+        self.assertIn("Publisher publication date (WAT): 2026-12-31", rendered)
+        self.assertNotIn("📅", rendered)
+        self.assertNotIn("📆", rendered)
+
     def test_reject_bad_responses(self):
         for bad in [
             result("ai_startups", "not a job"),
