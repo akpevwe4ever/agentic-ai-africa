@@ -13,7 +13,9 @@ import script
 
 def sample(title="Nigerian AI startup <launches>", link="https://example.com/story"):
     return {"title": title, "link": link, "source": "Example & News",
-            "summary": "AI startup reports a new product.", "published": "2026-12-28"}
+            "summary": "AI startup reports a new product.", "published": "2026-12-28",
+            "verified_kind": "news", "original_date_checked": True,
+            "original_published_at": script.datetime.now(script.timezone.utc).isoformat()}
 
 
 def result(category="ai_startups", location=None):
@@ -139,20 +141,20 @@ class AsyncBotTests(unittest.IsolatedAsyncioTestCase):
                          "ai_startups")
         self.assertTrue(api.call_args.kwargs["response_format"]["json_schema"]["strict"])
 
-    async def test_review_routing_and_cap(self):
+    async def test_public_news_routing_and_cap(self):
         candidates = [sample(f"Story {n}", f"https://example.com/{n}") for n in range(5)]
         with tempfile.TemporaryDirectory() as d, patch.object(
                 script, "HISTORY_FILE", Path(d) / "processed_links.txt"), patch.object(
                 script, "MAX_ITEMS_PER_RUN", 2), patch.object(
                 script, "fetch_new_items", return_value=candidates), patch.object(
-                script, "analyze_with_ai", new=AsyncMock(return_value=result("training"))), patch.object(
+                script, "analyze_with_ai", new=AsyncMock(return_value=result("ai_business"))), patch.object(
                 script, "send_to_telegram", new=AsyncMock()) as send, patch.object(
                 script.asyncio, "wait_for", side_effect=self.no_delay):
             history = set()
             await script.process_feeds("fake", "@public", "@review", None, "",
                                        history, asyncio.Event(), False)
             self.assertEqual(send.await_count, 2)
-            self.assertTrue(all(c.args[1] == "@review" for c in send.await_args_list))
+            self.assertTrue(all(c.args[1] == "@public" for c in send.await_args_list))
             self.assertTrue(history)
 
     async def no_delay(self, coroutine, timeout):

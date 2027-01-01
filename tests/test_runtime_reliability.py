@@ -119,7 +119,9 @@ class RSSGateTests(unittest.TestCase):
 class HoldTests(unittest.IsolatedAsyncioTestCase):
     async def test_ambiguous_send_holds_fingerprints_and_stops_cycle(self):
         item = {"title": "AI engineering update", "link": "https://example.com/story",
-                "source": "Example", "summary": "Recent release.", "published": "2026-12-31"}
+                "source": "Example", "summary": "Recent release.", "published": "2026-12-31",
+                "original_date_checked": True, "verified_kind": "news",
+                "original_published_at": script.datetime.now(script.timezone.utc).isoformat()}
         analysis = {"category": "agentic_ai", "bullets": ["First", "Second"],
                     "job_location": None, "next_step": None}
         with tempfile.TemporaryDirectory() as folder, patch.object(
@@ -138,7 +140,9 @@ class HoldTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rate_limit_does_not_hold_definitively_rejected_send(self):
         item = {"title": "AI engineering update", "link": "https://example.com/story",
-                "source": "Example", "summary": "Recent release.", "published": "2026-12-31"}
+                "source": "Example", "summary": "Recent release.", "published": "2026-12-31",
+                "original_date_checked": True, "verified_kind": "news",
+                "original_published_at": script.datetime.now(script.timezone.utc).isoformat()}
         analysis = {"category": "agentic_ai", "bullets": ["First", "Second"],
                     "job_location": None, "next_step": None}
         with tempfile.TemporaryDirectory() as folder, patch.object(

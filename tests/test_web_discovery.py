@@ -31,6 +31,9 @@ def news_item(web_source=False):
               "link": NEWS, "published": TODAY.isoformat(), "topic": "agentic_ai"}
     if web_source:
         record.update(discovery_method="web_search", verification_note="Review required")
+    else:
+        record.update(original_date_checked=True, verified_kind="news",
+                      original_published_at=script.datetime.now(script.timezone.utc).isoformat())
     return record
 
 def analysis(category="agentic_ai"):
@@ -163,11 +166,12 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def no_delay(self, coro, timeout):
         coro.close()
 
-    async def test_web_never_routes_to_public(self):
+    async def test_verified_web_routes_only_to_public(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 script, "HISTORY_FILE", Path(directory)/"processed_links.txt"), patch.object(
                 script, "fetch_new_items", return_value=[]), patch.object(
                 web, "discover", new=AsyncMock(return_value=[news_item(True)])), patch.object(
+                script.verified_candidates, "verify_web", return_value=dict(news_item(), discovery_method="web_search")), patch.object(
                 script, "analyze_with_ai", new=AsyncMock(return_value=analysis())), patch.object(
                 script, "send_to_telegram", new=AsyncMock()) as send:
             stop = asyncio.Event()
@@ -177,7 +181,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             send.side_effect = delivery
             await script.process_feeds("token", "@public", "@review", None, "", set(),
                                        stop, False, web_search=True)
-            self.assertEqual(send.await_args.args[1], "@review")
+            self.assertEqual(send.await_args.args[1], "@public")
 
     async def test_web_failure_rss_continues(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
@@ -194,15 +198,17 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                                        stop, False, web_search=True)
             self.assertEqual(send.await_args.args[1], "@public")
 
-    async def test_opportunity_without_review_is_held(self):
-        with patch.object(script, "fetch_new_items", return_value=[news_item()]), patch.object(
+    async def test_unverified_opportunity_is_withheld_even_with_review_configured(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                script, "HISTORY_FILE", Path(directory)/"processed_links.txt"), patch.object(
+                script, "fetch_new_items", return_value=[news_item()]), patch.object(
                 script, "analyze_with_ai", new=AsyncMock(return_value=analysis("job"))), patch.object(
                 script, "send_to_telegram", new=AsyncMock()) as send:
             history = set()
-            await script.process_feeds("token", "@public", None, None, "", history,
+            await script.process_feeds("token", "@public", "@review", None, "", history,
                                        asyncio.Event(), False)
             send.assert_not_awaited()
-            self.assertFalse(history)
+            self.assertTrue(history)  # URL-only rejection record, not delivered.
 
     async def test_private_preview_never_writes_history(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(

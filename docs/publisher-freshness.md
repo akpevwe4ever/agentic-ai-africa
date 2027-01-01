@@ -1,59 +1,84 @@
-# Publisher-checked intelligence and reduced-cost schedule
+# Unified automatic intelligence and publisher freshness
 
-## Automatic publication
+## Publication and spend controls
 
-GitHub Actions now schedules the public Telegram intelligence cycle for Monday,
-Wednesday and Friday at 09:15 West Africa Time (08:15 UTC). GitHub's schedule
-is a target time, not a delivery SLA. Manual publication remains available
-through the workflow's explicit `publish` mode.
+The public Telegram cycle runs Monday, Wednesday and Friday at 09:15 WAT
+(08:15 UTC). The schedule is a target, not a delivery SLA. A manual workflow
+publish is an additional live run.
 
-Each live cycle makes at most three editorial analyses in the workflow. No
-OpenAI web-search or SerpApi requests are made by that workflow. The separate
-LinkedIn draft schedule can spend credits independently; keep
-`ENABLE_LINKEDIN_DRAFTS=false` when not needed.
+Each cycle considers at most three independently verified candidates for
+delivery. News uses up to three editorial model requests; jobs and supported
+training events use deterministic source facts instead of an LLM summary.
+RSS is always enabled. Two independent, optional discovery branches can be
+enabled through repository variables:
 
-RSS timestamps are discovery hints, not proof of freshness. Automatic discovery
-uses the existing direct publisher feeds from TechCabal, Disrupt Africa,
-TechCrunch and Hugging Face. Google News redirect links and job boards are
-excluded from automatic publication. Before any editorial analysis, the bot
-requests the allowlisted publisher article over verified HTTPS and checks its
-explicit original publication metadata (article:published_time or Article
-JSON-LD datePublished). Updated dates, missing dates, future dates, stale
-dates, redirects, conflicting publication dates, conflicting dated permalinks,
-and unavailable pages cannot pass this check. The earliest accepted original
-publication time must be within the previous 72 hours. The displayed date is
-the publisher-reported publication date expressed in WAT, without a calendar emoji.
+| Variable | When true |
+|---|---|
+| ENABLE_WEB_SEARCH | One bounded search with the selected WEB_SEARCH_PROVIDER |
+| WEB_SEARCH_PROVIDER | tavily (recommended; one basic search) or openai (one Responses request, up to four tool calls) |
+| ENABLE_GOOGLE_JOBS | One SerpApi Google Jobs search per cycle, using SERPAPI_API_KEY secret |
+| ENABLE_LINKEDIN_DRAFTS | Separate editorial draft workflow; not part of the public publisher |
 
-This is deliberately conservative. Publishers can omit or misstate metadata,
-and a new article can discuss an old event. Publisher dates are not proof of
-every factual claim, job availability or deadline. The editorial model is
-instructed not to present recycled events as new. Jobs, training, grants and
-other action categories remain private-review only; deadlines and eligibility
-must be checked independently. Fewer posts (including zero on some days) are
-preferable to misleading posts. Existing Telegram messages are unchanged.
+With both discovery switches enabled, three scheduled runs per week allow
+up to three selected-provider web searches (three basic Tavily credits or
+three OpenAI Responses requests with up to twelve tool calls), three SerpApi
+searches and up to nine editorial model calls per week. Costs depend on
+provider pricing and usage. Manual runs and LinkedIn drafts are additional.
+
+## Independent verification and routing
+
+RSS and search-index dates are discovery hints only. Direct publisher RSS
+feeds and optional web news must pass original-page HTTPS publication
+metadata checks within the last 72 hours. Web news additionally uses the
+publisher's title and description, not a model-generated search synopsis.
+Missing, future, stale, conflicting or unavailable publication evidence is
+withheld. Dated permalinks, canonical URLs, redirect controls and fixed
+allowlists are checked. Google News wrappers are not automatically followed.
+
+Jobs from either search branch must match a specific direct Greenhouse
+employer API record, with a timezone-aware original publication timestamp
+within seven days, matching identity, relevant job title, explicit supported
+Africa or worldwide-remote location, and no known expired deadline.
+A returned employer listing is evidence of listing availability at the check,
+not a guarantee of eligibility, visa sponsorship, or ongoing hiring.
+
+Training is only supported for allowlisted provider pages with an original
+publication date within 72 hours, a structured scheduled online event,
+explicit region, offered registration status, future registration deadline,
+stated price, and reachable same-provider registration URL. A zero registration
+price is not evidence of free certification. Other course, grant, contract
+and fellowship leads without a supported independent verifier are withheld.
+
+The pipeline interleaves verified candidates, deduplicates across sources,
+rechecks dates and deadlines before delivery, and publishes qualifying items
+only to the public Telegram channel. Unverified candidates go to neither
+channel. No automatic copying or manual approval step is required for
+qualifying items. Model-generated news remains an assisted summary of source
+material, not independently fact-checked reporting.
+
+LinkedIn drafts remain in the separate editorial workflow and are manually
+published to LinkedIn. The public bot does not use LinkedIn's review ID.
+Explicit local private previews require a separate research channel, not
+the LinkedIn editorial channel.
 
 ## Commands
 
 ```bash
-# Free publisher date check: no OpenAI, Telegram or history writes.
+# Free original publisher date check (RSS only)
 python3 script.py --verify-sources
-
-# Offline regression tests.
+# Offline regression tests
 python3 -m unittest discover -s tests -q
-
-# Optional editorial preview (up to three paid model calls; no publication).
-python3 script.py --dry-run
-
-# Private review connectivity test (no OpenAI).
-python3 script.py --test-review
-
-# Intentional live cycle (may post to Telegram and write history).
-python3 script.py --once
+# One intentional live public cycle, RSS only
+max_items_per_run=3 python3 script.py --once
+# One Tavily-only source check (one basic search; no OpenAI or posting)
+python3 script.py --verify-tavily --web-topic agentic_ai
+# One intentional integrated live public cycle (paid discovery)
+max_items_per_run=3 python3 script.py --once --web-search --web-provider tavily --google-jobs
+# Optional paid integrated terminal preview; no Telegram or history writes
+python3 script.py --dry-run --web-search --web-provider tavily --google-jobs
 ```
 
-Running script.py with no mode now exits with usage guidance rather than
-polling indefinitely. `--feeds-only` still diagnoses the wider RSS list, but
-its results are explicitly unverified and never published by that command.
-Paid OpenAI web discovery and Google Jobs are available only through explicit
-local commands and remain private research. The workflow's `preview` mode
-now runs a free original-date check instead of paid web discovery.
+No-mode invocation exits. In GitHub Actions, offline and preview modes do
+not use paid APIs. The telegram-test mode sends one public connectivity
+test; publish is an intentional live run and honours the configured discovery
+switches. A run may publish nothing when no new candidate qualifies.

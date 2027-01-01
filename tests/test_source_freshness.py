@@ -152,8 +152,11 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn("cron: '15 8 * * 1,3,5'", workflow)
         self.assertEqual(workflow.count("cron:"), 1)
         self.assertIn('max_items_per_run: "3"', workflow)
-        self.assertNotIn("--web-search", workflow)
-        self.assertNotIn("SERPAPI_API_KEY", workflow)
+        self.assertIn('args+=(--web-search)', workflow)
+        self.assertIn('args+=(--google-jobs)', workflow)
+        self.assertIn("secrets.SERPAPI_API_KEY", workflow)
+        self.assertNotIn("LINKEDIN_REVIEW_CHAT_ID", workflow)
+        self.assertNotIn("telegram_review_channel:", workflow)
         self.assertNotIn("python google_jobs.py", workflow)
 
 

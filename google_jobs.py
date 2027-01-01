@@ -309,7 +309,7 @@ def format_candidate(candidate):
 def private_destination():
     token = os.getenv("telegram_bot_token", "").strip()
     public = script.channel_value(os.getenv("telegram_channel_username") or os.getenv("telegram_channel"))
-    review = script.channel_value(os.getenv("telegram_review_channel") or os.getenv("linkedin_review_chat_id"))
+    review = script.channel_value(os.getenv("telegram_review_channel"))
     if not token or public is None or review is None or public == review:
         raise ValueError("Configure distinct public and private Telegram channels.")
     public_chat = script.telegram_request(token, "getChat", {"chat_id": public})
@@ -319,6 +319,11 @@ def private_destination():
             or public_id == private_id or private_chat.get("type") != "channel"
             or private_chat.get("username") or private_chat.get("active_usernames")):
         raise ValueError("Private channel validation failed.")
+    linkedin = script.channel_value(os.getenv("linkedin_review_chat_id"))
+    if linkedin is not None:
+        linkedin_chat = script.telegram_request(token, "getChat", {"chat_id": linkedin})
+        if linkedin_chat.get("id") == private_id:
+            raise ValueError("Use a separate research channel, not the LinkedIn editorial channel.")
     return token, private_id
 
 

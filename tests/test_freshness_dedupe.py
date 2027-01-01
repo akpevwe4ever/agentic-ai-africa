@@ -530,6 +530,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             "https://other.example/second",
         )
 
+        for candidate in (first, second):
+            candidate.update(original_date_checked=True, verified_kind="news",
+                             original_published_at=script.datetime.now(script.timezone.utc).isoformat())
+
         result = {
             "category": "enterprise_ai",
             "bullets": [

@@ -29,7 +29,7 @@ import ssl
 import time
 import unicodedata
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 from calendar import timegm
@@ -61,6 +61,8 @@ from openai import AsyncOpenAI
 
 import web_discovery
 import source_freshness
+import verified_candidates
+import tavily_discovery
 from collections import Counter
 
 
@@ -142,12 +144,6 @@ ACTION_CATEGORIES = {
     "training",
     "opportunity",
     "business_opportunity",
-}
-
-REVIEW_CATEGORIES = ACTION_CATEGORIES | {
-    "ai_business",
-    "ai_governance",
-    "public_sector_ai",
 }
 
 UNKNOWN_LOCATION = (
@@ -927,6 +923,14 @@ def delivery_keys(item):
     summaries can identify repeated stories.
     """
 
+    # Generic job titles ("AI Engineer") and recurring course names are
+    # not story identities. Match the exact verified listing URL instead.
+    if item.get("verified_kind") == "job":
+        board, job_id = web_discovery.job_identity(item["link"])
+        return {link_key(f"greenhouse-job-v1:{board}:{job_id}")}
+    if item.get("verified_kind") == "training":
+        return {canonical_key(item["link"])}
+
     keys = {
         title_key(item["title"])
     }
@@ -1617,8 +1621,7 @@ def validate_analysis(result):
     return result
 
 
-# Only direct publisher feeds are eligible for automatic publication.
-# Google News, job aggregators and paid web research remain separate.
+# RSS discovery uses direct publisher feeds. Optional search sources join after independent verification.
 def fetch_new_items(processed):
     groups = [
         (name, age, [url for url in urls if source_freshness.publisher_host(url)])
@@ -1651,6 +1654,7 @@ def fetch_new_items(processed):
             published=stamp.astimezone(ZoneInfo("Africa/Lagos")).date().isoformat(),
             original_published_at=stamp.isoformat(),
             original_date_checked=True,
+            verified_kind="news",
         ))
     logging.info("Original source check: examined=%d accepted=%d rejected=%s",
                  total_checked, len(accepted), dict(rejected))
@@ -1753,7 +1757,7 @@ async def analyze_with_ai(item, client, prompt):
 
 def explicit_deadline(item):
     """Only extract unambiguous labelled ISO dates; other dates require review."""
-    if item.get("discovery_method") == "web_search":
+    if item.get("discovery_method") in {"web_search", "tavily", "google_jobs"} or item.get("verified_kind") in {"job", "training"}:
         value = item.get("application_deadline")
         return date.fromisoformat(value) if value else None
     matches = set(re.findall(
@@ -1785,18 +1789,26 @@ def format_message(item, analysis, review=False):
         f"<i>📡 Source: {escape(item['source'][:160])}</i>",
     ]
 
-    web = item.get("discovery_method") == "web_search"
+    method = item.get("discovery_method", "rss")
+    web = method in {"web_search", "tavily"}
+    checked = item.get("original_date_checked") is True
+    kind = item.get("verified_kind")
     if item.get("published"):
         date_label = (
+            "Employer original posting date (WAT)" if checked and kind == "job" else
+            "Publisher publication date (WAT)" if checked else
             "Source date (unverified)" if web else
-            "Publisher publication date (WAT)" if item.get("original_date_checked") else
             "RSS date (unverified)"
         )
         lines.append(f"<i>{date_label}: {escape(item['published'])}</i>")
 
-    if web:
-        lines.append("<i>Discovery: Web search — private review</i>")
-        lines.append(escape(item.get("verification_note", "")))
+    if method in {"web_search", "tavily", "google_jobs"}:
+        discovery = {"web_search": "Web search (OpenAI)", "tavily": "Web search (Tavily)",
+                     "google_jobs": "Google Jobs"}[method]
+        lines.append(f"<i>Discovery: {discovery} — original source checked</i>" if checked
+                     else f"<i>Discovery: {discovery} — unverified</i>")
+    if item.get("verification_note"):
+        lines.append(escape(item["verification_note"]))
 
     if review:
 
@@ -1822,7 +1834,7 @@ def format_message(item, analysis, review=False):
 
     if category in ACTION_CATEGORIES:
         confirmed_date = explicit_deadline(item)
-        if confirmed_date or web:
+        if confirmed_date or web or kind == "job":
             deadline = confirmed_date.isoformat() if confirmed_date else "Not specified by source"
             lines.extend(["", "<b>Application deadline:</b>", escape(deadline)])
 
@@ -1843,18 +1855,18 @@ def format_message(item, analysis, review=False):
         label = "Read Full Story"
 
     safe_link = escape(
-        item["link"],
+        item.get("registration_url", item["link"]),
         quote=True,
     )
 
     lines.extend([
         "",
         f'🔗 <a href="{safe_link}">{label}</a>',
-        ("<i>AI-assisted web research. Confirm details at the source.</i>"
-         if web else
+        ("<i>Source-checked listing. Confirm requirements at the original source.</i>"
+         if kind in {"job", "training"} else
          "<i>Publisher date checked. AI-assisted summary; confirm details at the source.</i>"
-         if item.get("original_date_checked") else
-         "<i>AI-assisted RSS summary. Confirm details at the source.</i>"),
+         if checked else
+         "<i>Unverified research. Do not treat as a confirmed opportunity.</i>"),
         "⚡ <i>Agentic AI Africa Intelligence</i>",
     ])
 
@@ -1987,226 +1999,241 @@ async def send_to_telegram(token, channel, message):
 # 14. SINGLE RSS PROCESSING CYCLE
 # =============================================================================
 
+def research_topic(now):
+    # A calendar-day rotation varies even with a fixed publication hour.
+    topics = ("agentic_ai", "africa_ai", "job", "training")
+    return topics[now.astimezone(ZoneInfo("Africa/Lagos")).date().toordinal() % len(topics)]
+
+
+def collect_google_jobs(processed, now):
+    """One optional SerpApi search; only direct employer records can enter."""
+    import google_jobs
+    key = (os.getenv("SERPAPI_API_KEY") or "").strip()
+    if not key:
+        logging.warning("Google Jobs enabled but SERPAPI_API_KEY is missing; no search.")
+        return []
+    query = tuple(google_jobs.QUERIES)[now.astimezone(ZoneInfo("Africa/Lagos")).date().toordinal()
+                                      % len(google_jobs.QUERIES)]
+    rows = google_jobs.search_jobs(key, query)
+    accepted = []
+    rejected = Counter()
+    for candidate in verified_candidates.direct_job_candidates(rows):
+        if url_keys(candidate) & processed:
+            continue
+        try:
+            item = verified_candidates.verify_job(candidate, now)
+            if not already_seen(item, processed):
+                accepted.append(item)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+            reason = str(exc) if isinstance(exc, source_freshness.SourceRejected) else type(exc).__name__
+            rejected[reason] += 1
+    logging.info("Google Jobs verification: returned=%d accepted=%d rejected=%s",
+                 len(rows), len(accepted), dict(rejected))
+    return accepted
+
+
+def opportunity_analysis(item):
+    """Deterministic source facts, not an LLM inference about availability."""
+    if item["verified_kind"] == "job":
+        return {
+            "category": "job", "bullets": [
+                f"{item['source']} lists this role in {item['job_location_checked']}.",
+                "The official employer listing was returned during the check.",
+            ],
+            "job_location": f"Employer-stated location: {item['job_location_checked']}. Work authorisation is not guaranteed.",
+            "next_step": "Review the employer's requirements and apply only through the direct employer link.",
+        }
+    return {
+        "category": "training", "bullets": [
+            f"Online event starts {item['training_start']}; provider-stated eligible region: {item['training_region']}.",
+            f"Registration fee: {item['training_cost']}.",
+        ],
+        "job_location": None,
+        "next_step": "Check registration and certification terms on the official provider page.",
+    }
+
+
+def verified_for_delivery(item, now=None):
+    # Evidence markers are only produced by independent verification adapters.
+    kind = item.get("verified_kind")
+    if item.get("original_date_checked") is not True or kind not in {"news", "job", "training"}:
+        return False
+    now = now or datetime.now(timezone.utc)
+    try:
+        stamp = source_freshness.parse_publication(item["original_published_at"])
+        if not timedelta(0) <= now - stamp <= timedelta(days=7 if kind == "job" else 3):
+            return False
+        deadline = item.get("application_deadline")
+        if deadline and date.fromisoformat(deadline) < now.astimezone(ZoneInfo("Africa/Lagos")).date():
+            return False
+        for key in ("application_deadline_at", "training_start_at"):
+            if item.get(key) and source_freshness.parse_publication(item[key]) <= now:
+                return False
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return False
+    return True
+
+
+async def collect_verified_web(client, topic, provider, processed, now):
+    """Select exactly one discovery provider, then share the original-source gate."""
+    if provider == "tavily":
+        candidates = await asyncio.to_thread(
+            tavily_discovery.discover, os.getenv("TAVILY_API_KEY"), topic, now)
+    elif provider == "openai":
+        candidates = await asyncio.wait_for(
+            web_discovery.discover(client, WEB_SEARCH_MODEL, topic), timeout=110)
+    else:
+        raise ValueError("Unsupported web search provider")
+    research, rejected = [], Counter()
+    for candidate in candidates[:tavily_discovery.MAX_CANDIDATES if provider == "tavily" else 3]:
+        try:
+            if url_keys(candidate) & processed:
+                rejected["previously_processed"] += 1
+                continue
+            item = await asyncio.to_thread(
+                verified_candidates.verify_web, candidate, SSL_CONTEXT, now)
+            item["discovery_method"] = "tavily" if provider == "tavily" else "web_search"
+            if item["verified_kind"] == "news" and not is_relevant(f"{item['title']} {item['summary']}"):
+                rejected["irrelevant"] += 1
+                continue
+            if already_seen(item, processed):
+                rejected["previously_processed"] += 1
+                continue
+            research.append(item)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+            reason = str(exc) if isinstance(exc, source_freshness.SourceRejected) else type(exc).__name__
+            rejected[reason] += 1
+        if len(research) >= 3:
+            break
+    logging.info("Web original-source verification: provider=%s accepted=%d rejected=%s",
+                 provider, len(research), dict(rejected))
+    return research
+
+
 async def process_feeds(
-    token,
-    channel,
-    review_channel,
-    client,
-    prompt,
-    processed,
-    stop,
-    dry_run,
-    *,
-    web_search=False,
-    web_only=False,
-    web_topic=None,
-    preview_to_review=False,
+    token, channel, review_channel, client, prompt, processed, stop, dry_run,
+    *, web_search=False, web_only=False, web_topic=None, google_jobs=False,
+    preview_to_review=False, web_provider="openai",
 ):
-
-    # Preview uses a temporary copy of processing history.
     if dry_run:
-
         processed = set(processed)
+    if preview_to_review and (not dry_run or not review_channel):
+        raise ValueError("Private preview requires explicit preview mode and a dedicated channel.")
 
-    items = [] if web_only else await asyncio.to_thread(fetch_new_items, processed)
-
+    now = datetime.now(timezone.utc)
+    rss, research, jobs = [], [], []
+    rss_failed = False
+    if not web_only:
+        try:
+            rss = await asyncio.to_thread(fetch_new_items, processed)
+        except RuntimeError:
+            rss_failed = True
+            logging.warning("Publisher RSS unavailable; independent discovery can continue.")
+            if not (web_search or google_jobs):
+                raise
     if web_search:
-        if not dry_run and not review_channel:
-            logging.warning("Web research skipped: private review channel not configured.")
-        else:
-            try:
-                topic = web_topic or web_discovery.choose_topic(datetime.now(timezone.utc))
-                web_items = await asyncio.wait_for(
-                    web_discovery.discover(client, WEB_SEARCH_MODEL, topic), timeout=110
-                )
-                # Existing history and shared analysis cap apply to both sources.
-                web_items = [item for item in web_items if not already_seen(item, processed)]
-                items = interleave([items, web_items])
-            except Exception as exc:
-                # Do not log API payloads, credentials or raw exceptions.
-                logging.warning("Web discovery unavailable (%s); RSS continues.", type(exc).__name__)
-                if web_only:
-                    raise RuntimeError("Web-only preview failed; no publication.") from None
+        try:
+            research = await collect_verified_web(
+                client, web_topic or research_topic(now), web_provider, processed, now)
+        except Exception as exc:
+            # Tavily diagnostics are deliberately sanitized; never log raw provider output.
+            reason = str(exc) if isinstance(exc, tavily_discovery.TavilyUnavailable) else type(exc).__name__
+            logging.warning("Web discovery unavailable (%s); other sources continue.", reason)
+            if web_only and not google_jobs:
+                raise RuntimeError("Web-only preview failed; no publication.") from None
+    if google_jobs:
+        try:
+            jobs = await asyncio.to_thread(collect_google_jobs, processed, now)
+        except Exception as exc:
+            logging.warning("Google Jobs unavailable (%s); other sources continue.", type(exc).__name__)
+    if rss_failed and not (research or jobs):
+        raise RuntimeError("Publisher RSS unavailable and no verified alternative candidates.")
 
-    limit = (
-        min(3, MAX_ITEMS_PER_RUN)
-        if dry_run
-        else MAX_ITEMS_PER_RUN
-    )
-
-    attempts = 0
-    published = 0
-    reviewed = 0
-    rejected = 0
-
-    logging.info(
-        "AI analysis limit: %d",
-        limit,
-    )
-
+    # Shared history, rotate source priority, and deduplicate across discovery methods.
+    batches = [rss, research, jobs]
+    slot = now.astimezone(ZoneInfo("Africa/Lagos")).date().toordinal() % len(batches)
+    items = interleave(batches[slot:] + batches[:slot])
+    limit = min(3, MAX_ITEMS_PER_RUN)
+    attempts = published = reviewed = rejected = ai_calls = withheld = 0
+    editor_available = True
+    logging.info("Unified cycle: rss=%d web=%d jobs=%d; candidate limit=%d",
+                 len(rss), len(research), len(jobs), limit)
     for item in items:
-
-        if stop.is_set():
+        if stop.is_set() or attempts >= limit:
             break
-
-        if attempts >= limit:
-            break
-
-        # Recheck history immediately before paying
-        # for another AI request.
         if already_seen(item, processed):
-
-            logging.info(
-                "Skipped previously delivered or processed story."
-            )
-
+            logging.info("Skipped previously delivered or processed story.")
+            continue
+        if not verified_for_delivery(item):
+            withheld += 1
+            logging.info("Withheld candidate: independent source proof unavailable.")
             continue
 
         attempts += 1
-
-        try:
-            analysis = await analyze_with_ai(item, client, prompt)
-        except RuntimeError:
-            if item.get("discovery_method") != "web_search":
-                raise
-            logging.warning("Web candidate editorial analysis failed; RSS continues.")
-            continue
-
-        if analysis is None:
-
-            rejected += 1
-
-            logging.info("Rejected candidate (%s).",
-                         item.get("discovery_method", "rss"))
-
-            if not dry_run:
-
-                remember(
-                    item,
-                    processed,
-                )
-
-            continue
-
-        if analysis["category"] in ACTION_CATEGORIES:
-            deadline = explicit_deadline(item)
-            if deadline and deadline < datetime.now(ZoneInfo("Africa/Lagos")).date():
-                rejected += 1
-                logging.info("Rejected opportunity with expired explicit deadline.")
-                if not dry_run:
-                    remember(item, processed)
+        kind = item["verified_kind"]
+        if kind in {"job", "training"}:
+            analysis = opportunity_analysis(item)
+        else:
+            if not editor_available:
+                withheld += 1
                 continue
-
-        web = item.get("discovery_method") == "web_search"
-        # Fail closed for action categories or web candidates if no private review.
-        needs_review = web or analysis["category"] in ACTION_CATEGORIES
-        if needs_review and not review_channel and not dry_run:
-            logging.warning("Held item: private review destination not configured.")
+            ai_calls += 1
+            try:
+                analysis = await analyze_with_ai(item, client, prompt)
+            except RuntimeError:
+                editor_available = False
+                withheld += 1
+                logging.warning("Editorial API unavailable; remaining verified jobs and training may continue without model calls.")
+                continue
+        if analysis is None:
+            rejected += 1
+            logging.info("Rejected candidate by editorial relevance.")
+            if not dry_run:
+                remember(item, processed)
             continue
 
-        review = bool(
-            preview_to_review or needs_review or
-            (review_channel and analysis["category"] in REVIEW_CATEGORIES)
-        )
-
-        message = format_message(
-            item,
-            analysis,
-            review,
-        )
-
+        # A recent article alone does not prove a job, grant, contract or course
+        # is accepting applications. Only supported structured proof can pass.
+        if kind == "news" and analysis["category"] in ACTION_CATEGORIES:
+            withheld += 1
+            logging.info("Withheld opportunity: no supported independent application verification.")
+            if not dry_run:
+                remember(item, processed)
+            continue
+        if not verified_for_delivery(item):
+            withheld += 1
+            logging.info("Withheld candidate: source date or deadline no longer valid.")
+            continue
+        message = format_message(item, analysis, review=preview_to_review)
         if dry_run:
-
-            print(
-                "\n"
-                + unescape(
-                    re.sub(
-                        r"<[^>]+>",
-                        "",
-                        message,
-                    )
-                )
-            )
-
-            print(
-                "Original link:",
-                item["link"],
-            )
-
+            print("\n" + unescape(re.sub(r"<[^>]+>", "", message)))
+            print("Original link:", item["link"])
             if preview_to_review:
-                await send_to_telegram(
-                    token, review_channel,
-                    "<b>PRIVATE TEST PREVIEW — not published</b>\n" + message,
-                )
-
-            # Prevent repeated stories within this preview
-            # without writing to the persistent ledger.
-            processed.update(
-                item_keys(item)
-            )
-
+                await send_to_telegram(token, review_channel, "<b>PRIVATE TEST PREVIEW — not published</b>\n" + message)
+                reviewed += 1
+            processed.update(item_keys(item))
             continue
 
-        destination = (
-            review_channel
-            if review
-            else channel
-        )
-
+        # Live automatic delivery has precisely one destination: the public channel.
         try:
-            await send_to_telegram(token, destination, message)
+            await send_to_telegram(token, channel, message)
         except TelegramRateLimited:
-            logging.warning("Telegram flood control; stopping this cycle without recording an unaccepted send.")
+            logging.warning("Telegram flood control; stopping cycle without recording unaccepted send.")
             raise
         except TelegramDeliveryUncertain:
-            # The message might already exist, despite a lost response. Hold its
-            # fingerprints rather than blindly reposting it on the next cycle.
             remember(item, processed, uncertain=True)
             logging.error("Unconfirmed Telegram delivery; candidate held by hash. Check Telegram manually.")
             raise
-        except RuntimeError:
-            if not review:
-                raise
-            logging.warning("Private review delivery failed; candidate not recorded.")
-            continue
-
-        # Do not mark a delivery until Telegram
-        # confirms that the request succeeded.
-        remember(
-            item,
-            processed,
-            delivered=True,
-        )
-
-        reviewed += int(review)
-        published += int(not review)
-
-        if review:
-            logging.info("Delivered (review): candidate withheld from public logs.")
-        else:
-            logging.info("Delivered (public): %s", item["title"])
-
+        remember(item, processed, delivered=True)
+        published += 1
+        logging.info("Delivered (public): %s", item["title"])
         try:
-
-            await asyncio.wait_for(
-                stop.wait(),
-                timeout=2,
-            )
-
+            await asyncio.wait_for(stop.wait(), timeout=2)
         except asyncio.TimeoutError:
-
             pass
 
-    logging.info(
-        "Cycle completed: "
-        "analyzed=%d public=%d review=%d "
-        "rejected=%d preview=%s",
-        attempts,
-        published,
-        reviewed,
-        rejected,
-        dry_run,
-    )
+    logging.info("Cycle completed: analyzed=%d AI_calls=%d public=%d review=%d rejected=%d withheld=%d preview=%s",
+                 attempts, ai_calls, published, reviewed, rejected, withheld, dry_run)
 
 
 # =============================================================================
@@ -2280,6 +2307,8 @@ async def main():
 
     mode.add_argument("--verify-sources", action="store_true",
                       help="Check publisher dates without AI, Telegram or history writes")
+    mode.add_argument("--verify-tavily", action="store_true",
+                      help="One Tavily search plus original-source checks; no OpenAI, Telegram or history writes")
     mode.add_argument("--test-review", action="store_true",
                       help="Send one private Telegram connectivity test; no AI")
     mode.add_argument("--review-preview", action="store_true",
@@ -2288,15 +2317,40 @@ async def main():
                         help="Enable bounded live web discovery for this run")
     parser.add_argument("--web-only", action="store_true",
                         help="Skip RSS for a web-only preview")
+    parser.add_argument("--web-provider", choices=("openai", "tavily"),
+                        default=os.getenv("WEB_SEARCH_PROVIDER") or "openai",
+                        help="Choose one web provider; no automatic paid fallback")
     parser.add_argument("--web-topic", choices=sorted(web_discovery.TOPICS))
+    parser.add_argument("--google-jobs", action="store_true",
+                        help="One optional SerpApi search; verify direct employer listings")
     args = parser.parse_args()
     preview = args.dry_run or args.review_preview
+    if args.web_search and args.web_provider not in {"openai", "tavily"}:
+        parser.error("WEB_SEARCH_PROVIDER must be openai or tavily")
+    if args.verify_tavily and (args.web_search or args.web_only or args.google_jobs):
+        parser.error("--verify-tavily is a standalone source check; only --web-topic may be added")
+    if args.google_jobs and not (args.once or preview):
+        parser.error("--google-jobs requires --once, --dry-run or --review-preview")
     if args.web_only and not (preview and args.web_search):
         parser.error("--web-only requires --web-search and a preview mode")
-    if args.web_topic and not args.web_search:
-        parser.error("--web-topic requires --web-search")
+    if args.web_topic and not (args.web_search or args.verify_tavily):
+        parser.error("--web-topic requires --web-search or --verify-tavily")
     if args.web_search and (args.test or args.test_review or args.feeds_only or args.verify_sources or not (preview or args.once)):
         parser.error("--web-search requires --once, --dry-run or --review-preview")
+
+    if args.verify_tavily:
+        now = datetime.now(timezone.utc)
+        try:
+            items = await collect_verified_web(
+                None, args.web_topic or research_topic(now), "tavily",
+                load_processed_links(migrate=False), now)
+        except tavily_discovery.TavilyUnavailable as exc:
+            raise RuntimeError(str(exc)) from None
+        for item in items:
+            print(f'{item["published"]} | {item["verified_kind"]} | {item["title"]} | {item["link"]}')
+        print(f"Tavily source-checked candidates: {len(items)}")
+        print("One Tavily search. No OpenAI, Telegram or history writes.")
+        return
 
     if args.verify_sources:
         items = await asyncio.to_thread(fetch_new_items, load_processed_links(migrate=False))
@@ -2341,59 +2395,32 @@ async def main():
         or os.getenv("telegram_channel")
     )
 
-    review_channel = channel_value(
-        os.getenv("telegram_review_channel")
-        or os.getenv("linkedin_review_chat_id")
-    )
-
-    if (
-        channel
-        and channel == review_channel
-    ):
-
-        if args.test_review or args.review_preview:
-            raise ValueError("Review channel must be distinct from public channel.")
-        logging.warning("Private review disabled: same destination as public.")
-        review_channel = None
-
-    if (args.test_review or args.review_preview) and review_channel is None:
-        raise ValueError("Configure a private Telegram review channel first.")
+    private_requested = args.test_review or args.review_preview
+    review_channel = channel_value(os.getenv("telegram_review_channel")) if private_requested else None
+    if private_requested and review_channel is None:
+        raise ValueError("Configure a dedicated telegram_review_channel; LinkedIn review is not a fallback.")
 
     if not args.dry_run:
-
         if not token or channel is None:
-
-            raise ValueError(
-                "Configure telegram_bot_token "
-                "and telegram_channel_username."
-            )
-
-        bot = await asyncio.to_thread(
-            telegram_request,
-            token,
-            "getMe",
-        )
-
-        logging.info(
-            "Telegram bot authenticated: @%s",
-            bot["username"],
-        )
-
-        # Compare resolved IDs, rather than aliases such as @name versus numeric ID.
-        if review_channel is not None:
-            try:
-                public_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": channel})
-                private_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": review_channel})
-                if public_chat["id"] == private_chat["id"] or private_chat.get("type") != "channel":
-                    raise ValueError("Review must be a separate Telegram channel.")
-                if private_chat.get("username") or private_chat.get("active_usernames"):
-                    raise ValueError("Review channel must be private, without public usernames.")
-                channel, review_channel = public_chat["id"], private_chat["id"]
-            except (RuntimeError, ValueError, KeyError, TypeError):
-                if args.test_review or args.review_preview:
-                    raise RuntimeError("Private channel validation failed; no message sent.") from None
-                logging.warning("Private review unavailable; web and opportunity publication held.")
-                review_channel = None
+            raise ValueError("Configure telegram_bot_token and telegram_channel_username.")
+        bot = await asyncio.to_thread(telegram_request, token, "getMe")
+        logging.info("Telegram bot authenticated: @%s", bot["username"])
+        public_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": channel})
+        if (public_chat.get("type") != "channel"
+                or (isinstance(channel, int) and not (public_chat.get("username") or public_chat.get("active_usernames")))):
+            raise RuntimeError("Configure the public Telegram channel, not a private destination.")
+        channel = public_chat["id"]
+        if private_requested:
+            private_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": review_channel})
+            if (channel == private_chat["id"] or private_chat.get("type") != "channel"
+                    or private_chat.get("username") or private_chat.get("active_usernames")):
+                raise RuntimeError("Private channel validation failed; no message sent.")
+            linkedin = channel_value(os.getenv("linkedin_review_chat_id"))
+            if linkedin is not None:
+                linkedin_chat = await asyncio.to_thread(telegram_request, token, "getChat", {"chat_id": linkedin})
+                if linkedin_chat["id"] == private_chat["id"]:
+                    raise RuntimeError("Use a separate research channel, not the LinkedIn editorial channel.")
+            review_channel = private_chat["id"]
 
     # Telegram connectivity test.
     if args.test or args.test_review:
@@ -2484,7 +2511,8 @@ async def main():
             await process_feeds(
                 token, channel, review_channel, client, prompt, processed,
                 stop, preview, web_search=args.web_search, web_only=args.web_only,
-                web_topic=args.web_topic, preview_to_review=args.review_preview,
+                web_topic=args.web_topic, google_jobs=args.google_jobs, preview_to_review=args.review_preview,
+                web_provider=args.web_provider,
             )
 
     logging.info(

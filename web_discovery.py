@@ -1,4 +1,4 @@
-"""Bounded web discovery for private editorial review, never direct publication."""
+"""Bounded web discovery. Independent verification is required before public delivery."""
 import asyncio
 from collections import Counter
 import html
@@ -232,7 +232,8 @@ async def filter_candidates(rows, topic, domains, consulted, today):
                 job_checks += 1
                 data = await asyncio.to_thread(get_greenhouse_job, url)
                 published = source_date(data.get("first_published"))
-                deadline = source_date(data.get("application_deadline"))
+                raw_deadline = data.get("application_deadline")
+                deadline = (strict_date(raw_deadline) if isinstance(raw_deadline, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_deadline) else source_date(raw_deadline))
                 title = plain(data["title"], 300)
                 source = plain(data.get("company_name") or source, 160)
                 location = data.get("location")

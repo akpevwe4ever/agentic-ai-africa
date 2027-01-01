@@ -12,6 +12,14 @@ LAGOS = ZoneInfo("Africa/Lagos")
 MAX_HTML_BYTES = 2 * 1024 * 1024
 PUBLISHERS = frozenset({
     "techcabal.com", "disruptafrica.com", "techcrunch.com", "huggingface.co",
+    "openai.com", "anthropic.com", "deepmind.google", "blog.langchain.com",
+    "langchain.com", "github.blog", "developer.nvidia.com", "blogs.microsoft.com",
+    "cloud.google.com", "aws.amazon.com", "ibm.com", "venturebeat.com",
+    "techpoint.africa", "restofworld.org", "nitda.gov.ng", "au.int",
+    "afdb.org", "uneca.org", "undp.org", "worldbank.org",
+    "academy.openai.com", "academy.langchain.com", "deeplearning.ai",
+    "learn.microsoft.com", "skillsbuild.org", "developers.google.com",
+    "dli.nvidia.com",
 })
 ARTICLE_TYPES = {"Article", "NewsArticle", "BlogPosting", "TechArticle", "Report",
                  "AnalysisNewsArticle", "ReportageNewsArticle"}
@@ -50,6 +58,8 @@ class ArticleMetadata(HTMLParser):
         self.values = []
         self.documents = []
         self.canonical_urls = []
+        self.headlines = []
+        self.descriptions = []
         self.script = None
         self.head_ended = False
 
@@ -59,6 +69,10 @@ class ArticleMetadata(HTMLParser):
             self.head_ended = True
         if tag == "meta" and not self.head_ended:
             keys = {str(a.get(k, "")).casefold() for k in ("property", "name", "itemprop")}
+            if keys & {"og:title", "twitter:title", "headline"}:
+                self.headlines.append(a.get("content"))
+            if keys & {"og:description", "description", "twitter:description"}:
+                self.descriptions.append(a.get("content"))
             if keys & {"article:published_time", "datepublished"}:
                 self.values.append(a.get("content"))
         if tag == "time" and str(a.get("itemprop", "")).casefold() == "datepublished":
@@ -187,7 +201,7 @@ def page_date(html, url, now=None, max_days=3):
     return earliest
 
 
-def verify_article(url, ssl_context, timeout=10):
+def fetch_article_html(url, ssl_context, timeout=10):
     """Fetch only allowlisted HTTPS publisher pages, never arbitrary URLs."""
     if not publisher_host(url):
         raise SourceRejected("untrusted_publisher")
@@ -211,4 +225,8 @@ def verify_article(url, ssl_context, timeout=10):
         raise
     except (HTTPError, URLError, OSError, LookupError):
         raise SourceRejected("publisher_unavailable") from None
-    return page_date(html, url)
+    return html
+
+
+def verify_article(url, ssl_context, timeout=10):
+    return page_date(fetch_article_html(url, ssl_context, timeout), url)
